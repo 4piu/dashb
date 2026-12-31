@@ -24,7 +24,7 @@ from functools import lru_cache
 from typing import Any, Dict, List, Optional
 
 from dashb.probe import lhm
-from dashb.probe.types import MetricMap
+from dashb.probe.types import MetricMap, device_metric, split_metric
 
 try:
     import pynvml  # provided by nvidia-ml-py
@@ -42,27 +42,32 @@ RETRY_BACKOFF_MIN_S = 10.0
 RETRY_BACKOFF_MAX_S = 300.0
 
 GPU_FIELDS = {
-    "utilization": {"unit": "%", "kind": "gauge"},
-    "memory_used_bytes": {"unit": "bytes", "kind": "gauge"},
-    "memory_total_bytes": {"unit": "bytes", "kind": "gauge"},
-    "temperature_c": {"unit": "C", "kind": "gauge"},
-    "power_draw_w": {"unit": "W", "kind": "gauge"},
-    "power_limit_w": {"unit": "W", "kind": "gauge"},
-    "fan_speed": {"unit": "%", "kind": "gauge"},
-    "core_clock_mhz": {"unit": "MHz", "kind": "gauge"},
-    "memory_clock_mhz": {"unit": "MHz", "kind": "gauge"},
+    "utilization": {"unit": "%"},
+    "memory.used": {"unit": "bytes"},
+    "memory.total": {"unit": "bytes"},
+    "temperature": {"unit": "C"},
+    "power": {"unit": "W"},
+    "power.limit": {"unit": "W"},
+    "fan_speed": {"unit": "%"},
+    "clock": {"unit": "MHz"},
+    "memory.clock": {"unit": "MHz"},
+}
+
+METRICS: MetricMap = {
+    "gpu.devices": {"unit": "list"},
+    **{f"gpu.{field}": meta for field, meta in GPU_FIELDS.items()},
 }
 
 SMI_QUERY_FIELDS = {
     "utilization": "utilization.gpu",
-    "memory_used_bytes": "memory.used",
-    "memory_total_bytes": "memory.total",
-    "temperature_c": "temperature.gpu",
-    "power_draw_w": "power.draw",
-    "power_limit_w": "power.limit",
+    "memory.used": "memory.used",
+    "memory.total": "memory.total",
+    "temperature": "temperature.gpu",
+    "power": "power.draw",
+    "power.limit": "power.limit",
     "fan_speed": "fan.speed",
-    "core_clock_mhz": "clocks.current.graphics",
-    "memory_clock_mhz": "clocks.current.memory",
+    "clock": "clocks.current.graphics",
+    "memory.clock": "clocks.current.memory",
 }
 
 
@@ -297,23 +302,23 @@ def _read_nvml_field(field: str, index: int) -> Any:
     if field == "utilization":
         util = pynvml.nvmlDeviceGetUtilizationRates(h)
         return float(util.gpu)
-    if field == "memory_used_bytes":
+    if field == "memory.used":
         mem = pynvml.nvmlDeviceGetMemoryInfo(h)
         return float(mem.used)
-    if field == "memory_total_bytes":
+    if field == "memory.total":
         mem = pynvml.nvmlDeviceGetMemoryInfo(h)
         return float(mem.total)
-    if field == "temperature_c":
+    if field == "temperature":
         return float(pynvml.nvmlDeviceGetTemperature(h, pynvml.NVML_TEMPERATURE_GPU))
-    if field == "power_draw_w":
+    if field == "power":
         return float(pynvml.nvmlDeviceGetPowerUsage(h)) / 1000
-    if field == "power_limit_w":
+    if field == "power.limit":
         return float(pynvml.nvmlDeviceGetEnforcedPowerLimit(h)) / 1000
     if field == "fan_speed":
         return float(pynvml.nvmlDeviceGetFanSpeed(h))
-    if field == "core_clock_mhz":
+    if field == "clock":
         return float(pynvml.nvmlDeviceGetClockInfo(h, pynvml.NVML_CLOCK_GRAPHICS))
-    if field == "memory_clock_mhz":
+    if field == "memory.clock":
         return float(pynvml.nvmlDeviceGetClockInfo(h, pynvml.NVML_CLOCK_MEM))
     return None
 
@@ -361,7 +366,7 @@ def _parse_smi_value(field: str, raw: str) -> Optional[float]:
         value = float(raw)
     except ValueError:
         return None  # "[N/A]", "[Not Supported]", ...
-    if field in {"memory_used_bytes", "memory_total_bytes"}:
+    if field in {"memory.used", "memory.total"}:
         return value * 1024 * 1024  # nvidia-smi reports MiB
     return value
 
@@ -377,7 +382,7 @@ def _lhm_gpu_metric(field: str, index: int) -> Any:
     value = lhm.read_sensor(sensor_id)
     if value is None:
         return None
-    if field in {"memory_used_bytes", "memory_total_bytes"}:
+    if field in {"memory.used", "memory.total"}:
         return value * 1024 * 1024
     return value
 
@@ -420,13 +425,13 @@ def _map_lhm_gpu_sensors(sensors: list[lhm.Sensor]) -> dict[str, str]:
     mapped: dict[str, str] = {}
     field_selectors = {
         "utilization": (("Load",), ("gpu core",)),
-        "memory_used_bytes": (("SmallData", "Data"), ("gpu memory used",)),
-        "memory_total_bytes": (("SmallData", "Data"), ("gpu memory total",)),
-        "temperature_c": (("Temperature",), ("gpu core",)),
-        "power_draw_w": (("Power",), ("package", "board", "power")),
+        "memory.used": (("SmallData", "Data"), ("gpu memory used",)),
+        "memory.total": (("SmallData", "Data"), ("gpu memory total",)),
+        "temperature": (("Temperature",), ("gpu core",)),
+        "power": (("Power",), ("package", "board", "power")),
         "fan_speed": (("Control",), ("gpu fan", "fan")),
-        "core_clock_mhz": (("Clock",), ("gpu core",)),
-        "memory_clock_mhz": (("Clock",), ("gpu memory",)),
+        "clock": (("Clock",), ("gpu core",)),
+        "memory.clock": (("Clock",), ("gpu memory",)),
     }
     for field, (sensor_types, name_contains) in field_selectors.items():
         sensor = _first_lhm_sensor(
@@ -478,36 +483,29 @@ def _gpu_indices() -> list[int]:
 
 
 def get_supported_metrics() -> MetricMap:
-    metrics: MetricMap = {
-        "gpu.devices": {"unit": "list", "kind": "info", "subscribable": False}
-    }
+    metrics: MetricMap = {"gpu.devices": METRICS["gpu.devices"]}
     indices = _gpu_indices()
-    if not indices:
-        return metrics
-
     for index in indices:
         for field, meta in GPU_FIELDS.items():
             if get_gpu_metric(field, index=index) is None:
                 continue
-            metrics[f"gpu.[{index}].{field}"] = {**meta, "subscribable": True}
-
-    first_index = indices[0]
-    for field, meta in GPU_FIELDS.items():
-        if f"gpu.[{first_index}].{field}" in metrics:
-            metrics[f"gpu.{field}"] = {**meta, "subscribable": True}
-
+            metrics[device_metric("gpu", index, field)] = meta
+            if index == indices[0]:
+                metrics[f"gpu.{field}"] = meta
     return metrics
 
 
 def supports_metric(metric: str) -> bool:
-    return metric == "gpu.devices" or metric.startswith("gpu.")
+    return metric.startswith(("gpu.", "gpu["))
 
 
-def _parse_gpu_metric(metric: str) -> tuple[str, Optional[int]]:
-    if metric.startswith("gpu.["):
-        index_part, field = metric.removeprefix("gpu.[").split("].", 1)
-        return field, int(index_part)
-    return metric.removeprefix("gpu."), None
+def unavailable_reason(metric: str) -> str:
+    if _gpu_indices():
+        return "not_reported"
+    # Without the helper, GPUs other than NVIDIA can't be detected at all.
+    if os.name == "nt" and not lhm.list_sensors():
+        return "needs_helper"
+    return "no_device"
 
 
 def get_gpu_metric(field: str, index: Optional[int] = None) -> Any:
@@ -527,9 +525,9 @@ def get_gpu_metric(field: str, index: Optional[int] = None) -> Any:
 
 def collect_metric(metric: str) -> Any:
     if metric == "gpu.devices":
-        return [dict(device) for device in _gpu_inventory()]
-    field, index = _parse_gpu_metric(metric)
-    return get_gpu_metric(field, index=index)
+        return [{"id": str(d["index"]), **d} for d in _gpu_inventory()]
+    _component, device, field = split_metric(metric)
+    return get_gpu_metric(field, index=None if device is None else int(device))
 
 
 __all__ = [
@@ -538,4 +536,5 @@ __all__ = [
     "get_gpu_metric",
     "get_supported_metrics",
     "supports_metric",
+    "unavailable_reason",
 ]

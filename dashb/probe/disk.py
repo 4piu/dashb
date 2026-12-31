@@ -6,10 +6,15 @@ from typing import Any, Optional
 
 import psutil
 
-from dashb.probe.types import MetricMap
+from dashb.probe.types import MetricMap, device_metric, split_metric
 
 DISK_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
-DISK_RATE_FIELDS = ("bytes_read_per_s", "bytes_written_per_s")
+DISK_RATE_FIELDS = ("read_rate", "write_rate")
+RATE_META = {"unit": "bytes/s"}
+METRICS: MetricMap = {
+    "disk.devices": {"unit": "list"},
+    **{f"disk.{field}": RATE_META for field in DISK_RATE_FIELDS},
+}
 
 
 class DiskDelta:
@@ -58,47 +63,29 @@ _delta = DiskDelta()
 
 
 def get_supported_metrics() -> MetricMap:
-    metrics: MetricMap = {
-        "disk.devices": {"unit": "list", "kind": "info", "subscribable": False}
-    }
-    total = psutil.disk_io_counters()
-    if total:
+    metrics: MetricMap = {"disk.devices": METRICS["disk.devices"]}
+    if psutil.disk_io_counters():
         for field in DISK_RATE_FIELDS:
-            metrics[f"disk.{field}"] = _rate_metric_meta()
-        for field in total._fields:
-            metrics[f"disk.{field}"] = _metric_meta(field)
-
-    for disk_name, counters in psutil.disk_io_counters(perdisk=True).items():
-        if not _is_safe_disk_id(disk_name):
-            continue
+            metrics[f"disk.{field}"] = RATE_META
+    for device in _disk_devices():
         for field in DISK_RATE_FIELDS:
-            metrics[f"disk.[{disk_name}].{field}"] = _rate_metric_meta()
-        for field in counters._fields:
-            metrics[f"disk.[{disk_name}].{field}"] = _metric_meta(field)
-
+            metrics[device_metric("disk", device["id"], field)] = RATE_META
     return metrics
 
 
 def supports_metric(metric: str) -> bool:
-    return metric == "disk.devices" or metric.startswith("disk.")
+    return metric.startswith(("disk.", "disk["))
+
+
+def unavailable_reason(metric: str) -> str:
+    return "no_device"
 
 
 def collect_metric(metric: str) -> Any:
     if metric == "disk.devices":
         return _disk_devices()
-
-    disk_name, field = _parse_disk_metric(metric)
-    if field in DISK_RATE_FIELDS:
-        return get_disk_bytes_per_second(disk_name).get(field, 0.0)
-
-    if disk_name:
-        counters = psutil.disk_io_counters(perdisk=True).get(disk_name)
-    else:
-        counters = psutil.disk_io_counters()
-
-    if not counters or not hasattr(counters, field):
-        raise KeyError(metric)
-    return getattr(counters, field)
+    _component, device, field = split_metric(metric)
+    return get_disk_bytes_per_second(device)[field]
 
 
 def get_disk_bytes_per_second(disk_name: Optional[str] = None) -> dict[str, float]:
@@ -114,51 +101,20 @@ def _disk_devices() -> list[dict[str, str]]:
     ]
 
 
-def _parse_disk_metric(metric: str) -> tuple[Optional[str], str]:
-    if metric.startswith("disk.["):
-        disk_name, field = metric.removeprefix("disk.[").split("].", 1)
-        return disk_name, field
-    return None, metric.removeprefix("disk.")
-
-
-def _metric_meta(field: str) -> dict[str, object]:
-    return {
-        "unit": _unit_for_field(field),
-        "kind": "counter",
-        "subscribable": True,
-    }
-
-
-def _rate_metric_meta() -> dict[str, object]:
-    return {
-        "unit": "bytes/s",
-        "kind": "gauge",
-        "subscribable": True,
-    }
-
-
-def _unit_for_field(field: str) -> str:
-    if field.endswith("_bytes"):
-        return "bytes"
-    if field.endswith("_time"):
-        return "ms"
-    return "count"
-
-
 def _is_safe_disk_id(disk_name: str) -> bool:
     return bool(DISK_ID_PATTERN.fullmatch(disk_name))
 
 
 def _zero_rate() -> dict[str, float]:
-    return {"bytes_read_per_s": 0.0, "bytes_written_per_s": 0.0}
+    return {"read_rate": 0.0, "write_rate": 0.0}
 
 
 def _counter_rate(current: Any, previous: Any, elapsed: float) -> dict[str, float]:
     if not current or not previous:
         return _zero_rate()
     return {
-        "bytes_read_per_s": max(0.0, (current.read_bytes - previous.read_bytes) / elapsed),
-        "bytes_written_per_s": max(
+        "read_rate": max(0.0, (current.read_bytes - previous.read_bytes) / elapsed),
+        "write_rate": max(
             0.0,
             (current.write_bytes - previous.write_bytes) / elapsed,
         ),

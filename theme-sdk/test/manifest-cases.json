@@ -1,0 +1,215 @@
+{
+  "note": "Used by theme-sdk/test and tests/test_theme.py, so that both apply the same rules. Changes to 'base'; null removes a field.",
+  "base": {
+    "apiVersion": 1,
+    "id": "demo",
+    "name": "Demo",
+    "version": "1.0.0",
+    "metrics": {}
+  },
+  "accept": [
+    {},
+    {
+      "futureField": {
+        "a": 1
+      }
+    },
+    {
+      "id": "0-a"
+    },
+    {
+      "id": "console"
+    },
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "version": "1.2.3-beta.1+build.5"
+    },
+    {
+      "entry": "main.html"
+    },
+    {
+      "homepage": "https://example.com"
+    },
+    {
+      "metrics": {
+        "required": [
+          "gpu.*",
+          "network[Ethernet 2].send_rate"
+        ],
+        "optional": [
+          "*"
+        ]
+      }
+    }
+  ],
+  "reject": [
+    [
+      {
+        "apiVersion": null
+      },
+      "apiVersion"
+    ],
+    [
+      {
+        "apiVersion": true
+      },
+      "apiVersion"
+    ],
+    [
+      {
+        "apiVersion": "1"
+      },
+      "apiVersion"
+    ],
+    [
+      {
+        "apiVersion": 1.5
+      },
+      "apiVersion"
+    ],
+    [
+      {
+        "id": null
+      },
+      "\"id\""
+    ],
+    [
+      {
+        "id": "Demo"
+      },
+      "\"id\""
+    ],
+    [
+      {
+        "id": "a_b"
+      },
+      "\"id\""
+    ],
+    [
+      {
+        "id": "-a"
+      },
+      "\"id\""
+    ],
+    [
+      {
+        "id": "con"
+      },
+      "\"id\""
+    ],
+    [
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "\"id\""
+    ],
+    [
+      {
+        "id": "../x"
+      },
+      "\"id\""
+    ],
+    [
+      {
+        "id": "demo\n"
+      },
+      "\"id\""
+    ],
+    [
+      {
+        "name": " "
+      },
+      "\"name\""
+    ],
+    [
+      {
+        "name": 5
+      },
+      "\"name\""
+    ],
+    [
+      {
+        "version": "1.0"
+      },
+      "\"version\""
+    ],
+    [
+      {
+        "version": "v1.0.0"
+      },
+      "\"version\""
+    ],
+    [
+      {
+        "version": "01.0.0"
+      },
+      "\"version\""
+    ],
+    [
+      {
+        "entry": "sub/index.html"
+      },
+      "\"entry\""
+    ],
+    [
+      {
+        "entry": "..\\index.html"
+      },
+      "\"entry\""
+    ],
+    [
+      {
+        "homepage": "javascript:alert(1)"
+      },
+      "\"homepage\""
+    ],
+    [
+      {
+        "preview": 5
+      },
+      "\"preview\""
+    ],
+    [
+      {
+        "metrics": null
+      },
+      "\"metrics\""
+    ],
+    [
+      {
+        "metrics": []
+      },
+      "\"metrics\""
+    ],
+    [
+      {
+        "metrics": {
+          "required": "cpu.clock"
+        }
+      },
+      "metrics.required"
+    ],
+    [
+      {
+        "metrics": {
+          "optional": [
+            "*.clock"
+          ]
+        }
+      },
+      "metrics.optional"
+    ],
+    [
+      {
+        "metrics": {
+          "optional": [
+            ""
+          ]
+        }
+      },
+      "metrics.optional"
+    ]
+  ]
+}

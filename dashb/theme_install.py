@@ -8,13 +8,18 @@ capped before anything is written, then the validated content is moved into
 place as the last step.
 """
 
-import json
+import hashlib
 import shutil
 import tempfile
 import zipfile
+import zlib
+from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
+from typing import Iterator
 
-from dashb.theme import Theme, is_valid_theme_id
+from dashb.theme import Theme, ThemeError, load_theme
+from dashb.theme_records import Record, write_record
 
 # Themes are static HTML/CSS/JS/fonts/small images - generous but not
 # unbounded, to keep a bad zip from filling the disk.
@@ -22,8 +27,8 @@ MAX_THEME_ZIP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 MAX_THEME_ZIP_ENTRIES = 2000
 
 
-class ThemeInstallError(Exception):
-    """Raised when a theme zip fails validation or extraction."""
+class ThemeInstallError(ThemeError):
+    """A theme zip could not be read or installed."""
 
 
 def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
@@ -58,91 +63,70 @@ def _content_root(extracted_dir: Path) -> Path:
     return extracted_dir
 
 
-def _load_theme_from_dir(theme_dir: Path) -> Theme:
-    manifest_path = theme_dir / "theme.json"
-    if not manifest_path.is_file():
-        raise ThemeInstallError("Theme archive is missing theme.json")
-
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as ex:
-        raise ThemeInstallError(f"theme.json is not valid JSON: {ex}") from ex
-    if not isinstance(manifest, dict):
-        raise ThemeInstallError("theme.json must contain a JSON object")
-
-    theme_id = str(manifest.get("id") or "")
-    if not is_valid_theme_id(theme_id):
-        raise ThemeInstallError(
-            "theme.json 'id' must be lowercase letters, numbers, '-' or '_' only"
-        )
-
-    entry = str(manifest.get("entry") or "index.html")
-    entry_path = Path(entry)
-    if entry_path.is_absolute() or ".." in entry_path.parts:
-        raise ThemeInstallError(f"theme.json 'entry' has an unsafe path: {entry}")
-    if not (theme_dir / entry_path).is_file():
-        raise ThemeInstallError(f"theme.json 'entry' file is missing: {entry}")
-
-    return Theme(
-        id=theme_id,
-        name=str(manifest.get("name") or theme_id),
-        path=theme_dir,
-        entry=entry,
-        description=str(manifest.get("description") or ""),
-        version=str(manifest.get("version") or ""),
-        author=str(manifest.get("author") or ""),
-        min_server_version=str(manifest.get("minServerVersion") or ""),
-    )
-
-
-def theme_id_in_zip(zip_path: Path) -> str:
-    """Peek at a theme zip's id without installing it, e.g. to ask "overwrite?" before
-    calling install_theme_from_zip.
-    """
-    with tempfile.TemporaryDirectory(prefix="dashb-theme-peek-") as tmp:
-        tmp_path = Path(tmp)
-        with zipfile.ZipFile(zip_path) as archive:
-            _safe_extract(archive, tmp_path)
-        theme = _load_theme_from_dir(_content_root(tmp_path))
-        return theme.id
-
-
-def install_theme_from_zip(zip_path: Path, user_theme_root: Path) -> Theme:
-    """Validate and install a theme zip into user_theme_root, overwriting any existing
-    theme with the same id. Raises ThemeInstallError on any validation failure; the
-    real themes directory is never touched until validation succeeds.
-    """
-    if not zip_path.is_file():
-        raise ThemeInstallError(f"File not found: {zip_path}")
-
-    with tempfile.TemporaryDirectory(prefix="dashb-theme-install-") as tmp:
+@contextmanager
+def _extracted_theme(zip_path: Path) -> Iterator[Theme]:
+    """The checked theme from a zip, in a temporary folder."""
+    with tempfile.TemporaryDirectory(prefix="dashb-theme-") as tmp:
         tmp_path = Path(tmp)
         try:
             with zipfile.ZipFile(zip_path) as archive:
                 _safe_extract(archive, tmp_path)
-        except zipfile.BadZipFile as ex:
+        except (zipfile.BadZipFile, zlib.error, EOFError) as ex:
             raise ThemeInstallError(f"Not a valid zip file: {ex}") from ex
+        # RuntimeError means encrypted, NotImplementedError an unusual compression.
+        except (OSError, RuntimeError, NotImplementedError) as ex:
+            raise ThemeInstallError(f"The zip file can't be read: {ex}") from ex
+        yield load_theme(_content_root(tmp_path))
 
-        content_root = _content_root(tmp_path)
-        theme = _load_theme_from_dir(content_root)
 
-        user_theme_root.mkdir(parents=True, exist_ok=True)
+def read_theme_zip(zip_path: Path) -> Theme:
+    """Check a theme zip without installing it. Raises ThemeError if it can't be used.
+    The returned theme's files are gone.
+    """
+    with _extracted_theme(zip_path) as theme:
+        return theme
+
+
+def install_theme_from_zip(
+    zip_path: Path, user_theme_root: Path, registry: str = "", registry_name: str = ""
+) -> Theme:
+    """Install a theme zip, replacing an installed theme with the same id. Raises
+    ThemeError on failure, leaving any earlier copy in place. `registry` is the address it
+    was downloaded from, if it was.
+    """
+    with _extracted_theme(zip_path) as theme:
         destination = user_theme_root / theme.id
-        if destination.exists():
-            shutil.rmtree(destination)
-        shutil.move(str(content_root), str(destination))
-
-    return Theme(
-        id=theme.id,
-        name=theme.name,
-        path=destination,
-        entry=theme.entry,
-        description=theme.description,
-        version=theme.version,
-        author=theme.author,
-        min_server_version=theme.min_server_version,
-    )
-
-
-def theme_exists(theme_id: str, user_theme_root: Path) -> bool:
-    return (user_theme_root / theme_id).is_dir()
+        # Everything slow happens beside the destination, so that the swap is only renames.
+        incoming = user_theme_root / f".new-{theme.id}"
+        outgoing = user_theme_root / f".old-{theme.id}"
+        try:
+            user_theme_root.mkdir(parents=True, exist_ok=True)
+            # An interrupted swap may have left the only copy in `outgoing`.
+            if outgoing.exists() and not destination.exists():
+                outgoing.rename(destination)
+            for leftover in (incoming, outgoing):
+                if leftover.exists():
+                    shutil.rmtree(leftover)
+            shutil.copytree(theme.path, incoming)
+            if destination.exists():
+                destination.rename(outgoing)
+            try:
+                incoming.rename(destination)
+            except OSError:
+                if outgoing.exists():
+                    outgoing.rename(destination)
+                raise
+        except OSError as ex:
+            shutil.rmtree(incoming, ignore_errors=True)
+            raise ThemeInstallError(f"The theme's files can't be replaced: {ex}") from ex
+        shutil.rmtree(outgoing, ignore_errors=True)
+        sha256 = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+        record = Record(theme.version, sha256, registry, registry_name)
+        try:
+            write_record(user_theme_root, theme.id, record)
+        except OSError as ex:
+            raise ThemeInstallError(
+                f"The theme was installed, but its source could not be saved, so it will "
+                f"not get updates: {ex}"
+            ) from ex
+        return replace(theme, path=destination)

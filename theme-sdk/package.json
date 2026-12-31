@@ -1,0 +1,48 @@
+{
+  "name": "dashb-theme-sdk",
+  "version": "0.1.0",
+  "description": "Live PC metrics for Dashb themes, and a fake Dashb server to develop them against",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/4piu/dashb.git",
+    "directory": "theme-sdk"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./fake-server": "./bin/fake-server.js",
+    "./pack": {
+      "types": "./bin/pack.d.ts",
+      "default": "./bin/pack.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "dashb-theme-sdk": "bin/cli.js"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "template"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc && bun test",
+    "prepack": "tsc"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "typescript": "~5.7.3"
+  }
+}

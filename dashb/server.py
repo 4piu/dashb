@@ -11,10 +11,11 @@ import time
 import uuid
 from typing import Any, Dict, Optional, Set
 
-from quart import Quart, g, jsonify, request, send_file, websocket
+from quart import Quart, Response, g, jsonify, request, send_file, websocket
 from hypercorn.config import Config
 from hypercorn.asyncio import serve
 from dashb import __version__, auth
+from dashb.metric_report import REPORT_ENV, MetricReport
 from dashb.probe import build_metric_catalog, lhm, shutdown_probe_executor
 from dashb.scheduler import ProbeRegistry
 from dashb.theme import (
@@ -27,11 +28,13 @@ from dashb.theme import (
     resolve_webroot_asset,
 )
 from dashb.server_constants import (
-    PROTOCOL_VERSION,
+    API_VERSION,
+    SUPPORTED_API_VERSIONS,
     MIN_INTERVAL_MS,
     MAX_INTERVAL_MS,
     MAX_SUBSCRIPTIONS,
-    MAX_CLIENTS,
+    DEFAULT_MAX_CLIENTS,
+    MAX_CLIENTS_LIMIT,
 )
 
 WEBROOT = default_webroot()
@@ -67,6 +70,7 @@ logger = logging.getLogger(__name__)
 # the auth username when the server runs outside the GUI.)
 ENV_HOST = "DASHB_HOST"
 ENV_PORT = "DASHB_PORT"
+ENV_MAX_CLIENTS = "DASHB_MAX_CLIENTS"
 ENV_USERNAME = "DASHB_USERNAME"
 # A salted scrypt hash from dashb.auth.hash_password - never the password itself.
 ENV_PASSWORD_HASH = "DASHB_PASSWORD_HASH"
@@ -211,7 +215,6 @@ async def theme_picker():
 async def api_themes():
     return jsonify(
         {
-            "serverVersion": __version__,
             "themes": [theme.to_api_dict() for theme in discover_themes(THEME_ROOTS)],
         }
     )
@@ -222,6 +225,8 @@ async def theme_index(theme_id: str):
     theme = find_theme(theme_id, THEME_ROOTS)
     if not theme:
         return "Theme not found", 404
+    if theme.problem:
+        return Response(theme.problem, status=404, content_type="text/plain; charset=utf-8")
     entry = resolve_theme_asset(theme, theme.entry)
     if not entry:
         return "Theme entry not found", 404
@@ -231,7 +236,7 @@ async def theme_index(theme_id: str):
 @app.route("/theme/<theme_id>/<path:asset_path>")
 async def theme_asset(theme_id: str, asset_path: str):
     theme = find_theme(theme_id, THEME_ROOTS)
-    if not theme:
+    if not theme or theme.problem:
         return "Theme not found", 404
     asset = resolve_theme_asset(theme, asset_path)
     if not asset:
@@ -262,6 +267,27 @@ def to_json_safe(value: Any) -> Any:
 
 
 active_client_ids: Set[str] = set()
+max_clients = DEFAULT_MAX_CLIENTS
+
+
+def configure_max_clients(value: Optional[str]) -> None:
+    global max_clients
+    max_clients = DEFAULT_MAX_CLIENTS
+    if not value:
+        return
+    try:
+        parsed = int(value)
+    except ValueError:
+        parsed = 0
+    if 1 <= parsed <= MAX_CLIENTS_LIMIT:
+        max_clients = parsed
+    else:
+        logger.warning(
+            f"Ignoring {ENV_MAX_CLIENTS}={value!r}: expected 1-{MAX_CLIENTS_LIMIT}; "
+            f"using {DEFAULT_MAX_CLIENTS}"
+        )
+
+
 metric_catalog = build_metric_catalog()
 probe_registry = ProbeRegistry(metric_catalog)
 
@@ -270,6 +296,7 @@ class WebSocketSession:
     def __init__(self):
         self.client_id = str(uuid.uuid4())
         self.send_lock = asyncio.Lock()
+        self.greeted = False
         self.subscriptions: set[str] = set()
         # `quart.websocket` is a context-local proxy (werkzeug LocalProxy).
         # ProbeTask._run() is a single shared asyncio.Task per metric that
@@ -315,12 +342,33 @@ class WebSocketSession:
             }
         )
 
+    async def refuse(self, code: str, message: str, close_code: int):
+        """Tell the client why it can't connect, then close. Browsers hide HTTP
+        errors on WebSocket upgrades from the page, so this has to be a message."""
+        await self.send_json(
+            {
+                "type": "refused",
+                "ts_ms": now_ts_ms(),
+                "code": code,
+                "message": message,
+            }
+        )
+        await self._ws.close(close_code, message)
+
     async def handle_raw_message(self, raw: str):
         logger.debug(f"Received: {raw}")
         try:
             message = json.loads(raw)
         except json.JSONDecodeError:
-            await self.send_error("invalid_json", "Invalid JSON payload")
+            message = None
+        if not isinstance(message, dict):
+            await self.send_error("invalid_json", "Expected a JSON object")
+            return
+        # Messages only have a defined meaning once the API version is agreed.
+        if not self.greeted and message.get("type") != "hello":
+            await self.send_error(
+                "hello_required", "Send hello first", message.get("id")
+            )
             return
 
         handlers = {
@@ -342,23 +390,23 @@ class WebSocketSession:
 
     async def handle_hello(self, message: Dict[str, Any]):
         req_id = message.get("id")
-        proto_min = int(message.get("proto_min", PROTOCOL_VERSION))
-        proto_max = int(message.get("proto_max", PROTOCOL_VERSION))
-        logger.debug(
-            f"Client {self.client_id} hello proto_min={proto_min} proto_max={proto_max}"
-        )
-        if proto_min > PROTOCOL_VERSION or proto_max < PROTOCOL_VERSION:
-            await self.send_error(
-                "unsupported_proto", "Protocol version not supported", req_id
+        requested = message.get("api_version")
+        logger.debug(f"Client {self.client_id} hello api_version={requested}")
+        if requested not in SUPPORTED_API_VERSIONS:
+            await self.refuse(
+                "unsupported_api",
+                f"API version {requested} is not supported (supported: {', '.join(map(str, SUPPORTED_API_VERSIONS))})",
+                1002,
             )
             return
+        self.greeted = True
 
         await self.send_json(
             {
                 "type": "welcome",
                 "id": req_id,
                 "ts_ms": now_ts_ms(),
-                "proto": PROTOCOL_VERSION,
+                "api_version": API_VERSION,
                 "server": {"name": "dashb", "version": __version__},
                 "capabilities": {
                     "auth": "basic" if auth_enabled() else "none",
@@ -375,6 +423,7 @@ class WebSocketSession:
                 "type": "server_info",
                 "ts_ms": now_ts_ms(),
                 "metrics": metric_catalog.as_payload(),
+                "unavailable": metric_catalog.unavailable_payload(),
             }
         )
         logger.debug(
@@ -450,9 +499,6 @@ class WebSocketSession:
             if not metric_catalog.has(metric):
                 rejected.append({"metric": metric, "reason": "not_available"})
                 continue
-            if not metric_catalog.can_subscribe(metric):
-                rejected.append({"metric": metric, "reason": "not_subscribable"})
-                continue
             if not isinstance(interval, (int, float)) or interval <= 0:
                 rejected.append({"metric": metric, "reason": "invalid_interval"})
                 continue
@@ -515,13 +561,16 @@ async def ws_handle():
         check_auth_cookie(cookies.get(AUTH_COOKIE_NAME))
         or await check_basic_auth(websocket.headers.get("Authorization"))
     ):
-        await session.send_error("unauthorized", "Unauthorized")
-        await websocket.close(1008, "Unauthorized")
+        await session.refuse("unauthorized", "Unauthorized", 1008)
         return
 
-    if len(active_client_ids) >= MAX_CLIENTS:
-        await session.send_error("too_many_clients", "Too many clients connected")
-        await websocket.close(1013, "Too many clients connected")
+    if len(active_client_ids) >= max_clients:
+        logger.warning(f"Refused a client: limit of {max_clients} reached")
+        await session.refuse(
+            "too_many_clients",
+            f"Too many clients connected (limit: {max_clients})",
+            1013,
+        )
         return
 
     await session.run()
@@ -532,6 +581,16 @@ def run_server() -> None:
     port = int(os.getenv(ENV_PORT) or 8080)
 
     configure_auth(os.getenv(ENV_USERNAME), os.getenv(ENV_PASSWORD_HASH))
+    configure_max_clients(os.getenv(ENV_MAX_CLIENTS))
+
+    if os.getenv(REPORT_ENV):
+        print(
+            MetricReport(
+                {name: meta["unit"] for name, meta in metric_catalog.metrics.items()},
+                metric_catalog.unavailable,
+            ).to_line(),
+            flush=True,
+        )
 
     logger.info(f"Web root: {WEBROOT}")
     logger.info(f"Built-in theme root: {BUILTIN_THEME_ROOT}")

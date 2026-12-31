@@ -5,9 +5,14 @@ from typing import Any, Dict, Optional
 
 import psutil
 
-from dashb.probe.types import MetricMap
+from dashb.probe.types import MetricMap, device_metric, split_metric
 
-NETWORK_FIELDS = ("bytes_sent_per_s", "bytes_recv_per_s")
+NETWORK_FIELDS = ("send_rate", "receive_rate")
+RATE_META = {"unit": "bytes/s"}
+METRICS: MetricMap = {
+    "network.devices": {"unit": "list"},
+    **{f"network.{field}": RATE_META for field in NETWORK_FIELDS},
+}
 
 
 class NetworkDelta:
@@ -58,7 +63,7 @@ class NetworkDelta:
 
 
 def _zero_rate() -> Dict[str, float]:
-    return {"bytes_sent_per_s": 0.0, "bytes_recv_per_s": 0.0}
+    return {"send_rate": 0.0, "receive_rate": 0.0}
 
 
 def _counter_rate(current: Any, previous: Any, elapsed: float) -> Dict[str, float]:
@@ -67,8 +72,8 @@ def _counter_rate(current: Any, previous: Any, elapsed: float) -> Dict[str, floa
     # Counters reset when an adapter is disabled/re-enabled; clamp rather than
     # report a huge negative rate.
     return {
-        "bytes_sent_per_s": max(0.0, (current.bytes_sent - previous.bytes_sent) / elapsed),
-        "bytes_recv_per_s": max(0.0, (current.bytes_recv - previous.bytes_recv) / elapsed),
+        "send_rate": max(0.0, (current.bytes_sent - previous.bytes_sent) / elapsed),
+        "receive_rate": max(0.0, (current.bytes_recv - previous.bytes_recv) / elapsed),
     }
 
 
@@ -81,54 +86,32 @@ def get_network_bytes_per_second(iface: Optional[str] = None) -> Dict[str, float
 
 
 def get_supported_metrics() -> MetricMap:
-    metrics: MetricMap = {
-        "network.interfaces": {
-            "unit": "list",
-            "kind": "info",
-            "subscribable": False,
-        }
-    }
-
-    for field in NETWORK_FIELDS:
-        metrics[f"network.{field}"] = {
-            "unit": "bytes/s",
-            "kind": "gauge",
-            "subscribable": True,
-        }
-
-    for iface in psutil.net_io_counters(pernic=True).keys():
+    metrics = METRICS.copy()
+    for device in _network_devices():
         for field in NETWORK_FIELDS:
-            metrics[f"network.[{iface}].{field}"] = {
-                "unit": "bytes/s",
-                "kind": "gauge",
-                "subscribable": True,
-            }
-
+            metrics[device_metric("network", device["id"], field)] = RATE_META
     return metrics
 
 
 def supports_metric(metric: str) -> bool:
-    return metric == "network.interfaces" or metric.startswith("network.")
+    return metric.startswith(("network.", "network["))
 
 
-def _network_interfaces() -> list[dict[str, Any]]:
-    interfaces = []
-    for name, addrs in psutil.net_if_addrs().items():
-        addresses = [addr.address for addr in addrs if addr.address]
-        interfaces.append({"name": name, "addresses": addresses})
-    return interfaces
+def unavailable_reason(metric: str) -> str:
+    return "not_reported"
+
+
+def _network_devices() -> list[dict[str, str]]:
+    return [
+        {"id": name, "name": name} for name in psutil.net_io_counters(pernic=True)
+    ]
 
 
 def collect_metric(metric: str) -> Any:
-    if metric == "network.interfaces":
-        return _network_interfaces()
-
-    iface: Optional[str] = None
-    field = metric.split(".")[-1]
-    if metric.startswith("network.["):
-        iface = metric.split("]", 1)[0].removeprefix("network.[")
-
-    return get_network_bytes_per_second(iface).get(field, 0.0)
+    if metric == "network.devices":
+        return _network_devices()
+    _component, device, field = split_metric(metric)
+    return get_network_bytes_per_second(device)[field]
 
 
 __all__ = [

@@ -7,7 +7,7 @@ authority for metric validation and collection.
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from dashb.probe import cpu, disk, gpu, info, memory, network
@@ -25,6 +25,8 @@ _probe_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashb-pr
 @dataclass(frozen=True)
 class MetricCatalog:
     metrics: MetricMap
+    # Known metrics this machine can't provide, mapped to the reason.
+    unavailable: dict[str, str] = field(default_factory=dict)
 
     def has(self, metric: Any) -> bool:
         return isinstance(metric, str) and metric in self.metrics
@@ -34,14 +36,17 @@ class MetricCatalog:
             return {}
         return self.metrics.get(metric, {})
 
-    def can_subscribe(self, metric: Any) -> bool:
-        return self.has(metric) and self.meta(metric).get("subscribable") is not False
-
     def unit(self, metric: Any) -> Any:
         return self.meta(metric).get("unit")
 
     def as_payload(self) -> list[dict[str, Any]]:
         return [{"metric": name, **meta} for name, meta in self.metrics.items()]
+
+    def unavailable_payload(self) -> list[dict[str, str]]:
+        return [
+            {"metric": name, "reason": reason}
+            for name, reason in self.unavailable.items()
+        ]
 
     async def collect(self, metric: Any) -> Any:
         if not self.has(metric):
@@ -62,9 +67,16 @@ def shutdown_probe_executor() -> None:
 
 def build_metric_catalog() -> MetricCatalog:
     metrics: MetricMap = {}
+    unavailable: dict[str, str] = {}
     for module in PROBE_MODULES:
-        metrics.update(module.get_supported_metrics())
-    return MetricCatalog(dict(sorted(metrics.items())))
+        supported = module.get_supported_metrics()
+        metrics.update(supported)
+        for name in module.METRICS:
+            if name not in supported:
+                unavailable[name] = module.unavailable_reason(name)
+    return MetricCatalog(
+        dict(sorted(metrics.items())), dict(sorted(unavailable.items()))
+    )
 
 
 __all__ = [

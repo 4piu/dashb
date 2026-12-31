@@ -18,9 +18,9 @@ def get_host_info() -> Dict[str, Any]:
 
 
 METRICS = {
-    "host.hostname": {"unit": "string", "kind": "info", "subscribable": False},
-    "host.os": {"unit": "string", "kind": "info", "subscribable": False},
-    "host.uptime_s": {"unit": "s", "kind": "gauge", "subscribable": True},
+    "host.name": {"unit": "text"},
+    "host.os": {"unit": "text"},
+    "host.uptime": {"unit": "s"},
 }
 
 
@@ -32,12 +32,16 @@ def supports_metric(metric: str) -> bool:
     return metric in METRICS
 
 
+def unavailable_reason(metric: str) -> str:
+    return "not_reported"
+
+
 def collect_metric(metric: str) -> Any:
     host = get_host_info()
-    if metric == "host.hostname":
+    if metric == "host.name":
         return host["hostname"]
     if metric == "host.os":
         return host["os"]
-    if metric == "host.uptime_s":
+    if metric == "host.uptime":
         return host["uptime_s"]
     raise KeyError(metric)

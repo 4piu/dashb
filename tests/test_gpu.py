@@ -47,10 +47,10 @@ class GpuProbeTests(unittest.TestCase):
                 for field in gpu.GPU_FIELDS:
                     gpu.get_gpu_metric(field, 0)
 
-            self.assertEqual(gpu.get_gpu_metric("temperature_c", 0), 45.0)
-            self.assertEqual(gpu.get_gpu_metric("power_draw_w", 0), 30.5)
+            self.assertEqual(gpu.get_gpu_metric("temperature", 0), 45.0)
+            self.assertEqual(gpu.get_gpu_metric("power", 0), 30.5)
             self.assertEqual(
-                gpu.get_gpu_metric("memory_used_bytes", 0), 1024 * 1024 * 1024
+                gpu.get_gpu_metric("memory.used", 0), 1024 * 1024 * 1024
             )
             self.assertIsNone(gpu._smi_metric("fan_speed", 0))
 

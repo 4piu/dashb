@@ -7,6 +7,7 @@ relies on, and conventions all apply to you.
 
 - Python changes: `uv run python -m unittest discover -s tests`
 - Web changes: `bun run lint` and `bun run build` in `web-app/`
+- SDK changes: `bun run test` in `theme-sdk/`, and `bun run build` in `web-app/`
 - Say which checks you ran, and what you could not verify (UI appearance, real
   sensor readings, the packaged exe).
 

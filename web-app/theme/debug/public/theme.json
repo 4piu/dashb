@@ -1,0 +1,16 @@
+{
+  "apiVersion": 1,
+  "id": "debug",
+  "name": "Debug",
+  "version": "0.2.0",
+  "description": "Every metric this PC offers, live",
+  "author": "4piu",
+  "homepage": "https://github.com/4piu/dashb",
+  "preview": "preview.webp",
+  "metrics": {
+    "required": [],
+    "optional": [
+      "*"
+    ]
+  }
+}

@@ -15,6 +15,9 @@
     "noEmit": true,
     "jsx": "react-jsx",
 
+    /* The themes here use the SDK from this repository, not the npm package */
+    "paths": { "dashb-theme-sdk": ["../theme-sdk/src/index.ts"] },
+
     /* Linting */
     "strict": true,
     "noUnusedLocals": true,
@@ -22,5 +25,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["src"]
+  "include": ["src", "theme"]
 }

@@ -4,25 +4,18 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 
-// Builds the theme SDK a second time as a plain IIFE global
-// (`window.DashbRuntime`), so a theme that's just static HTML/JS with no
-// build step of its own can still use the shared WS/protocol client via
-// `<script src="/theme-runtime.js"></script>`. Themes with their own
-// bundler should instead `import` from `src/theme-sdk` directly - this
-// build exists purely for that no-build-step case.
-//
-// Runs as a second, separate `vite build` invocation against the same
-// `dist` output (see package.json) - emptyOutDir must stay false so it
-// doesn't wipe the main app build that already ran.
+// Builds ../theme-sdk as the ES module Dashb serves at /sdk/v1.js. That address is
+// part of the theme contract, so it can't change. Runs after the main build, so
+// emptyOutDir must stay false.
 export default defineConfig({
   build: {
+    target: 'safari15',
     emptyOutDir: false,
     outDir: 'dist',
     lib: {
-      entry: resolve(__dirname, 'src/theme-sdk/index.ts'),
-      name: 'DashbRuntime',
-      formats: ['iife'],
-      fileName: () => 'theme-runtime.js',
+      entry: resolve(__dirname, '../theme-sdk/src/index.ts'),
+      formats: ['es'],
+      fileName: () => 'sdk/v1.js',
     },
   },
 })

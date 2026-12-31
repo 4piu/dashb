@@ -31,18 +31,27 @@ environment variables:
 | Variable | Purpose |
 | --- | --- |
 | `DASHB_HOST`, `DASHB_PORT` | Bind address |
+| `DASHB_MAX_CLIENTS` | Connected clients allowed, 1-100 (default 5) |
 | `DASHB_USERNAME`, `DASHB_PASSWORD_HASH` | Basic Auth; the hash comes from `dashb.auth.hash_password` |
 | `DASHB_WEBROOT_PATH` | Built web app (default `web-app/dist`) |
 | `DASHB_USER_THEME_PATH` | User-installed themes |
 | `DASHB_LHM_HELPER_PATH` | Sensor helper executable |
+| `DASHB_SENSOR_HELPER` | `0` never starts the sensor helper, so there is no UAC prompt |
 
 Things to know when running locally:
 
 - If the sensor helper has been published, starting the server on Windows shows a
-  UAC prompt.
+  UAC prompt, unless `DASHB_SENSOR_HELPER` is `0`.
 - The server serves the *built* web app. After a web change, run `bun run build` and
-  refresh the browser. `bun run dev` renders the UI but has no proxy to the server,
-  so it shows no live data.
+  refresh the browser.
+- For quicker work on the selector or `debug`, run `bun run dev` in `web-app/` and open
+  `http://localhost:5173/` or `/theme/debug/`. It takes live data from a Dashb server on
+  port 8080; set `DASHB_DEV_SERVER` (such as `http://localhost:3000`) for another address.
+- The other stock themes are developed in
+  [dashb-themes](https://github.com/4piu/dashb-themes). To bundle a local build of them, see
+  [web-app](../web-app/README.md).
+- To see a theme on other hardware, run the fake server in `theme-sdk/` with
+  `bun bin/cli.js` and point `DASHB_DEV_SERVER` at `http://127.0.0.1:8090`.
 - After a Python change, restart the server.
 - Only one GUI instance can run, and it shares its settings (in the registry) with
   an installed copy.
@@ -55,6 +64,10 @@ uv run python -m unittest discover -s tests
 cd web-app
 bun run lint
 bun run build   # also type-checks
+
+cd ../theme-sdk
+bun install     # first time only
+bun run test    # type-checks, then runs against the fake server
 ```
 
 The release workflow does not run tests or lint, so run them before you push.
@@ -68,13 +81,19 @@ run can raise a UAC prompt. See the top of [tests/test_auth.py](../tests/test_au
 | --- | --- |
 | `dashb/entry.py` | Entry point: GUI, or server with `--server` |
 | `dashb/ui.py` | Qt window, tray, settings; runs the server as a child process |
+| `dashb/ui_themes.py`, `ui_registry.py`, `ui_metrics.py` | Themes and metrics windows, registry downloads |
+| `dashb/registry.py`, `theme_records.py` | Reading registries, choosing updates, and where installed themes came from |
+| `dashb/metric_report.py` | How the server tells the app what this PC can measure |
 | `dashb/server.py` | Quart/Hypercorn HTTP and WebSocket server, auth |
 | `dashb/scheduler.py` | One shared sampler per subscribed metric |
 | `dashb/probe/` | Metric providers, one module per category |
 | `dashb/theme.py`, `theme_install.py` | Theme discovery, serving, zip install |
 | `helpers/lhm-helper/` | C# [sensor helper](../helpers/lhm-helper/README.md) |
-| `web-app/` | Theme selector, built-in themes, [theme SDK](../web-app/README.md) |
+| `web-app/` | [Theme selector, `debug` theme, stock theme versions](../web-app/README.md) |
+| `theme-sdk/` | [Theme SDK v1](../theme-sdk/README.md) and fake server; served at `/sdk/v1.js` |
 | `docs/protocol.md` | [WebSocket protocol](protocol.md) |
+| `docs/themes.md` | [Guide for theme authors](themes.md) |
+| `docs/metrics.md` | [Metric names and units](metrics.md) |
 
 ## How it fits together
 
@@ -99,11 +118,15 @@ Rules the code relies on:
 ## Adding a metric
 
 1. Pick the module in `dashb/probe/` for its category.
-2. Declare it with `unit`, `kind` and `subscribable`, and handle it in
-   `get_supported_metrics`, `supports_metric` and `collect_metric`.
-3. Only report it as supported when this machine can actually read it.
-4. A new module must also be added to `PROBE_MODULES` in `dashb/probe/__init__.py`.
-5. Add a test, and show the metric in a theme if it should be visible.
+2. Name it by the [naming rules](metrics.md#naming). Themes depend on names and
+   units, so never rename or remove one.
+3. Add it with its unit to the module's `METRICS`, and handle it in
+   `get_supported_metrics`, `supports_metric`, `unavailable_reason` and
+   `collect_metric`. Add it to the table in `docs/metrics.md` too; a test
+   compares the two.
+4. Only report it as supported when this machine can actually read it.
+5. A new module must also be added to `PROBE_MODULES` in `dashb/probe/__init__.py`.
+6. Add a test, and show the metric in a theme if it should be visible.
 
 ## Conventions
 
@@ -124,9 +147,18 @@ uv run pyinstaller dashb.spec --noconfirm   # -> dist/Dashb.exe
 
 To release:
 
-1. Set the new version in both `pyproject.toml` and `dashb/__init__.py` (a test
+1. To ship newer stock themes, update
+   [web-app/stock-themes.json](../web-app/README.md).
+2. Set the new version in both `pyproject.toml` and `dashb/__init__.py` (a test
    checks that they match), then run `uv lock`.
-2. Push to `main`.
-3. Run the **Build and release (Windows)** workflow
+3. Push to `main`.
+4. Run the **Build and release (Windows)** workflow
    ([release.yml](../.github/workflows/release.yml)) manually. It builds the exe and
    publishes a GitHub Release.
+
+To release the theme SDK to npm:
+
+1. Raise `version` in `theme-sdk/package.json` and push to `main`.
+2. Run the **Release theme SDK (npm)** workflow
+   ([release-sdk.yml](../.github/workflows/release-sdk.yml)) manually. It runs the SDK tests
+   first. npm trusts that workflow directly, so no token is stored anywhere.

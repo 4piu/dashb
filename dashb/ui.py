@@ -18,22 +18,19 @@ from PySide6.QtWidgets import (
     QWidget,
     QCheckBox,
     QLineEdit,
-    QFileDialog,
     QMessageBox,
+    QSpinBox,
 )
-from PySide6.QtGui import QIcon, QIntValidator, QDesktopServices, QGuiApplication
-from PySide6.QtCore import QSettings, QProcess, QProcessEnvironment, QTimer, QUrl, Qt
+from PySide6.QtGui import QIcon, QIntValidator, QGuiApplication
+from PySide6.QtCore import QSettings, QProcess, QProcessEnvironment, QTimer, Qt, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from dashb.paths import app_root
 from dashb import auth, startup
-from dashb.theme import default_user_theme_root
-from dashb.theme_install import (
-    ThemeInstallError,
-    install_theme_from_zip,
-    theme_exists,
-    theme_id_in_zip,
-)
+from dashb.server_constants import DEFAULT_MAX_CLIENTS, MAX_CLIENTS_LIMIT
+from dashb.metric_report import REPORT_ENV, MetricReport
+from dashb.ui_metrics import MetricsWindow
+from dashb.ui_themes import ThemesWindow
 
 ICON_DIR = app_root() / "dashb" / "assets"
 
@@ -133,18 +130,23 @@ class MainWindow(QMainWindow):
         self.button_clear_log = QPushButton("Clear Log", self)
         self.button_clear_log.clicked.connect(self.text_log.clear)
 
-        # Create a button for opening the user themes folder
-        self.button_open_themes_folder = QPushButton("Open Themes Folder", self)
-        self.button_open_themes_folder.clicked.connect(self.on_open_themes_folder)
+        self.settings_window = SettingsWindow()
+        self.settings_window.server_settings_changed.connect(self.offer_restart)
+        self.restart_pending = False
 
-        # Create a button for installing a theme from a zip file
-        self.button_install_theme = QPushButton("Install Theme...", self)
-        self.button_install_theme.clicked.connect(self.on_install_theme)
+        # Create buttons for the themes and metrics windows
+        self.themes_window = ThemesWindow(self.settings_window.settings, self)
+        self.themes_window.updates_found.connect(self.on_theme_updates)
+        self.tray_icon.messageClicked.connect(lambda: self._show_window(self.themes_window))
+        self.button_themes = QPushButton("Themes", self)
+        self.button_themes.clicked.connect(lambda: self._show_window(self.themes_window))
+        self.metrics_window = MetricsWindow(self)
+        self.button_metrics = QPushButton("Metrics", self)
+        self.button_metrics.clicked.connect(lambda: self._show_window(self.metrics_window))
 
         # Create a button for opening settings
         self.button_settings = QPushButton("Settings", self)
         self.button_settings.clicked.connect(lambda: self.settings_window.show())
-        self.settings_window = SettingsWindow()
 
         # Create a button for quitting the application
         self.button_quit = QPushButton("Quit", self)
@@ -163,12 +165,12 @@ class MainWindow(QMainWindow):
         server_row.addStretch()
         server_row.addWidget(self.button_settings)
 
-        # Row 2: theme management, with Quit isolated on the far side so it isn't
-        # adjacent to the frequently-used theme buttons (avoids accidental clicks).
+        # Row 2: other windows, with Quit isolated on the far side so it isn't
+        # adjacent to frequently-used buttons (avoids accidental clicks).
         theme_row = QHBoxLayout()
         theme_row.setSpacing(8)
-        theme_row.addWidget(self.button_open_themes_folder)
-        theme_row.addWidget(self.button_install_theme)
+        theme_row.addWidget(self.button_themes)
+        theme_row.addWidget(self.button_metrics)
         theme_row.addStretch()
         theme_row.addWidget(self.button_quit)
 
@@ -211,6 +213,9 @@ class MainWindow(QMainWindow):
 
         host = self.settings_window.settings.value("host", "0.0.0.0", type=str)
         port = self.settings_window.settings.value("port", 8080, type=int)
+        max_clients = self.settings_window.settings.value(
+            "max_clients", DEFAULT_MAX_CLIENTS, type=int
+        )
         basic_auth = self.settings_window.settings.value("basic_auth", False, type=bool)
         username = (
             self.settings_window.settings.value("username", "", type=str)
@@ -231,8 +236,13 @@ class MainWindow(QMainWindow):
         env = QProcessEnvironment.systemEnvironment()
         env.insert("DASHB_HOST", host)
         env.insert("DASHB_PORT", str(port))
+        env.insert("DASHB_MAX_CLIENTS", str(max_clients))
         env.insert("DASHB_USERNAME", username)
         env.insert("DASHB_PASSWORD_HASH", password_hash)
+        env.insert(REPORT_ENV, "1")
+        # Only turn the helper off here, so the variable still works when set by hand.
+        if not self.settings_window.settings.value("sensor_helper", True, type=bool):
+            env.insert("DASHB_SENSOR_HELPER", "0")
         self.server_process.setProcessEnvironment(env)
 
         self.server_process.setWorkingDirectory(str(app_root()))
@@ -244,14 +254,9 @@ class MainWindow(QMainWindow):
             # Run as a module from source so imports resolve the same way.
             self.server_process.setArguments(["-m", "dashb", "--server"])
 
-        # Redirect standard output and error to log_message
-        self.server_process.readyReadStandardOutput.connect(
-            lambda: self.log_message(
-                self.server_process.readAllStandardOutput()
-                .data()
-                .decode(errors="replace")
-            )
-        )
+        # Standard output carries the metric report, standard error the log
+        self.set_metric_report(None)
+        self.server_process.readyReadStandardOutput.connect(self.on_server_output)
         self.server_process.readyReadStandardError.connect(
             lambda: self.log_message(
                 self.server_process.readAllStandardError()
@@ -297,6 +302,39 @@ class MainWindow(QMainWindow):
             logger.warning("Killing server process")
             self.server_process.kill()
 
+    def on_server_output(self):
+        self.server_process.setReadChannel(QProcess.ProcessChannel.StandardOutput)
+        while self.server_process.canReadLine():
+            line = self.server_process.readLine().data().decode(errors="replace")
+            report = MetricReport.from_line(line)
+            if report:
+                self.set_metric_report(report)
+            else:
+                self.log_message(line)
+
+    def set_metric_report(self, report: MetricReport | None):
+        self.themes_window.set_report(report)
+        self.metrics_window.set_report(report)
+
+    def offer_restart(self):
+        """Server settings only apply when it starts."""
+        if not self.btn_server_toggle.isChecked():
+            return
+        answer = QMessageBox.question(
+            self,
+            "Restart Server",
+            "The new settings apply when the server restarts. Restart it now?\n\n"
+            "Open dashboards reconnect by themselves.",
+        )
+        # It may have stopped while the question was open.
+        if (
+            answer == QMessageBox.StandardButton.Yes
+            and self.btn_server_toggle.isEnabled()
+            and self.btn_server_toggle.isChecked()
+        ):
+            self.restart_pending = True
+            self.btn_server_toggle.click()
+
     def on_server_started(self):
         """Handle server started event."""
         self.btn_server_toggle.setText("Stop Server")
@@ -312,6 +350,10 @@ class MainWindow(QMainWindow):
         self.btn_server_toggle.setText("Start Server")
         self.btn_server_toggle.setEnabled(True)
         self.btn_server_toggle.setChecked(False)
+        if self.restart_pending:
+            self.restart_pending = False
+            # Not from inside the old process's signal: starting replaces that object.
+            QTimer.singleShot(0, self.btn_server_toggle.click)
 
     def on_server_toggle(self):
         """Start or stop the server."""
@@ -331,10 +373,23 @@ class MainWindow(QMainWindow):
         self.tray_icon.setIcon(icon)
         self.setWindowIcon(icon)
 
+    def on_theme_updates(self, names: list[str]):
+        self.tray_icon.showMessage(
+            "Theme updates available", ", ".join(names), self.windowIcon()
+        )
+
+    @staticmethod
+    def _show_window(window: QWidget):
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
     # close to tray
     def closeEvent(self, event):
         event.ignore()
         self.settings_window.hide()
+        self.themes_window.hide()
+        self.metrics_window.hide()
         self.hide()
 
     def log_message(self, message: str):
@@ -345,53 +400,10 @@ class MainWindow(QMainWindow):
         logging.info(message)
         self.text_log.appendPlainText(message)
 
-    def on_open_themes_folder(self):
-        """Open the writable user themes folder in the OS file browser, creating it first
-        if this is the user's first time installing a theme.
-        """
-        theme_root = default_user_theme_root()
-        theme_root.mkdir(parents=True, exist_ok=True)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(theme_root)))
-
-    def on_install_theme(self):
-        """Prompt for a theme zip, validate it, and install it into the user themes folder."""
-        file_path, _ = QFileDialog.getOpenFileName(
-            self, "Install Theme", "", "Theme archive (*.zip)"
-        )
-        if not file_path:
-            return
-
-        theme_root = default_user_theme_root()
-        try:
-            theme_id = theme_id_in_zip(Path(file_path))
-        except ThemeInstallError as ex:
-            QMessageBox.critical(self, "Install Theme Failed", str(ex))
-            return
-
-        if theme_exists(theme_id, theme_root):
-            answer = QMessageBox.question(
-                self,
-                "Theme Already Installed",
-                f'A theme named "{theme_id}" is already installed. Overwrite it?',
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-
-        try:
-            theme = install_theme_from_zip(Path(file_path), theme_root)
-        except ThemeInstallError as ex:
-            QMessageBox.critical(self, "Install Theme Failed", str(ex))
-            return
-
-        QMessageBox.information(
-            self,
-            "Theme Installed",
-            f'Installed "{theme.name}" ({theme.id}). It will show up next time the theme '
-            "picker page is loaded.",
-        )
-
 
 class SettingsWindow(QMainWindow):
+    server_settings_changed = Signal()
+
     def __init__(self):
         super(SettingsWindow, self).__init__()
 
@@ -413,6 +425,14 @@ class SettingsWindow(QMainWindow):
         self.port_input = QLineEdit(self)
         self.port_input.setFixedWidth(50)
         self.port_input.setValidator(QIntValidator(1, 65535))  # 1-65535 numbers only
+
+        # Create a spin box with label for the connected client limit
+        self.max_clients_label = QLabel("Max clients:", self)
+        self.max_clients_input = QSpinBox(self)
+        self.max_clients_input.setRange(1, MAX_CLIENTS_LIMIT)
+        self.max_clients_input.setToolTip(
+            "How many dashboards can be open at once, across all devices."
+        )
 
         # create a checkbox for Basic Auth
         self.basic_auth = QCheckBox("Basic Auth", self)
@@ -437,6 +457,15 @@ class SettingsWindow(QMainWindow):
                 "Run on startup is currently supported only on Windows."
             )
 
+        # Create a check box for the sensor helper
+        self.sensor_helper = QCheckBox("Read protected sensors", self)
+        self.sensor_helper.setToolTip(
+            "CPU temperature, power and clock, and GPUs other than NVIDIA.\n"
+            "Windows asks for permission each time the server starts."
+        )
+        if os.name != "nt":
+            self.sensor_helper.setEnabled(False)
+
         # Create a button for canceling settings
         self.button_cancel = QPushButton("Cancel", self)
         self.button_cancel.clicked.connect(self.close)
@@ -449,6 +478,7 @@ class SettingsWindow(QMainWindow):
         port_settings_layout = QFormLayout()
         port_settings_layout.addRow(self.host_label, self.host_input)
         port_settings_layout.addRow(self.port_label, self.port_input)
+        port_settings_layout.addRow(self.max_clients_label, self.max_clients_input)
 
         auth_settings_layout = QFormLayout()
         auth_settings_layout.addRow(self.username_label, self.username_input)
@@ -465,6 +495,7 @@ class SettingsWindow(QMainWindow):
         main_layout.addLayout(port_settings_layout)
         main_layout.addWidget(self.basic_auth)
         main_layout.addLayout(auth_settings_layout)
+        main_layout.addWidget(self.sensor_helper)
         main_layout.addWidget(self.run_on_startup)
         main_layout.addStretch()  # Add spacer to push buttons to the bottom
         main_layout.addLayout(button_layout)  # Add the button layout
@@ -512,14 +543,35 @@ class SettingsWindow(QMainWindow):
             )
             return
 
+        before = self._server_settings()
         self.settings.setValue("host", self.host_input.text())
         self.settings.setValue("port", self.port_input.text())
+        self.settings.setValue("max_clients", self.max_clients_input.value())
+        self.settings.setValue("sensor_helper", self.sensor_helper.isChecked())
         self.settings.setValue("basic_auth", basic_auth)
         self.settings.setValue("username", username)
         if new_password:
             # Only a salted hash is stored; the password itself is never saved.
             self.settings.setValue("password_hash", auth.hash_password(new_password))
         self.close()
+        if self._server_settings() != before:
+            self.server_settings_changed.emit()
+
+    def _server_settings(self) -> list:
+        """The stored settings that the server reads at start, for comparing."""
+        defaults = {
+            "host": "0.0.0.0",
+            "port": 8080,
+            "max_clients": DEFAULT_MAX_CLIENTS,
+            "sensor_helper": True,
+            "basic_auth": False,
+            "username": "",
+            "password_hash": "",
+        }
+        return [
+            self.settings.value(key, default, type=type(default))
+            for key, default in defaults.items()
+        ]
 
     def load_settings(self):
         """Load settings from persistent storage into the form."""
@@ -530,6 +582,10 @@ class SettingsWindow(QMainWindow):
 
         self.host_input.setText(self.settings.value("host", "0.0.0.0", type=str))
         self.port_input.setText(self.settings.value("port", "8080", type=str))
+        self.max_clients_input.setValue(
+            self.settings.value("max_clients", DEFAULT_MAX_CLIENTS, type=int)
+        )
+        self.sensor_helper.setChecked(self.settings.value("sensor_helper", True, type=bool))
         self.basic_auth.setChecked(basic_auth)
         self.username_input.setText(self.settings.value("username", "", type=str))
         # The stored hash can't be shown; leave the field empty to keep it.

@@ -1,0 +1,14 @@
+[
+  {
+    "id": "meridian",
+    "version": "0.1.0",
+    "url": "https://github.com/4piu/dashb-themes/releases/download/meridian-v0.1.0/meridian.zip",
+    "sha256": "ddca2fcafd8388774bcd2d66089da0cbbc9cc8162327760a8095263af87439fd"
+  },
+  {
+    "id": "segments",
+    "version": "0.2.0",
+    "url": "https://github.com/4piu/dashb-themes/releases/download/segments-v0.2.0/segments.zip",
+    "sha256": "9d8b08b685adf65665d9f61e6e962d5bc47c69a3b7450f60d351a6ac120297f9"
+  }
+]

@@ -1,0 +1,2 @@
+# npm publishes the working copy, and a script starting with "#!" needs LF on Linux.
+* text=auto eol=lf

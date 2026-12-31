@@ -29,14 +29,17 @@ class ProbeTask:
     metric: str
     catalog: MetricCatalog
     unit: Optional[str]
-    kind: str
     subscribers: Dict[str, Subscriber] = field(default_factory=dict)
     interval_ms: int = MAX_INTERVAL_MS
     task: Optional[asyncio.Task] = None
     stopped: bool = False
+    # Cuts the current sleep short, so someone who asks for a metric often doesn't
+    # first wait out an interval of up to a minute set by someone else.
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def _run(self):
         while not self.stopped and self.subscribers:
+            self.wake.clear()
             started = time.time()
             try:
                 value = await self.catalog.collect(self.metric)
@@ -66,7 +69,10 @@ class ProbeTask:
 
             elapsed = (time.time() - started) * 1000
             sleep_ms = max(0, self.interval_ms - int(elapsed))
-            await asyncio.sleep(sleep_ms / 1000)
+            try:
+                await asyncio.wait_for(self.wake.wait(), sleep_ms / 1000)
+            except TimeoutError:
+                pass
 
     def update_interval(self):
         if not self.subscribers:
@@ -107,13 +113,16 @@ class ProbeRegistry:
                 metric=metric,
                 catalog=self.catalog,
                 unit=meta.get("unit"),
-                kind=meta.get("kind"),
             )
             self.tasks[metric] = task
+        is_new = client_id not in task.subscribers
         task.subscribers[client_id] = Subscriber(
             client_id=client_id, send=send, interval_ms=interval_ms
         )
+        previous_interval = task.interval_ms
         task.update_interval()
+        if is_new or task.interval_ms < previous_interval:
+            task.wake.set()
         task.ensure_running()
 
     def unsubscribe_client(self, client_id: str):

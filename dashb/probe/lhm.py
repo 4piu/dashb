@@ -19,6 +19,8 @@ from typing import Any, Iterable, Optional
 from dashb.paths import app_root
 
 HELPER_ENV = "DASHB_LHM_HELPER_PATH"
+# "0" turns the helper off, for people who don't want its UAC prompt.
+ENABLED_ENV = "DASHB_SENSOR_HELPER"
 LIST_CACHE_TTL_S = 30
 READ_CACHE_TTL_S = 0.25
 CONNECT_TIMEOUT_S = 60
@@ -606,6 +608,9 @@ def _get_client() -> Optional[LhmClient | ElevatedLhmClient]:
         return _client
 
     _client_checked = True
+    if os.getenv(ENABLED_ENV) == "0":
+        return None
+
     elevated_helper_path = _find_elevated_helper_path()
     if elevated_helper_path is not None:
         _client = ElevatedLhmClient(elevated_helper_path)

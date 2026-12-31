@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && vite build --config vite.sdk.config.ts",
+    "build": "tsc -b && vite build && vite build --config vite.sdk.config.ts && bun build-themes.ts && bun fetch-themes.ts",
     "lint": "eslint .",
     "preview": "vite preview"
   },
@@ -22,6 +22,7 @@
     "eslint": "^9.39.4",
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.26",
+    "fflate": "^0.8.4",
     "globals": "^15.15.0",
     "typescript": "~5.7.3",
     "typescript-eslint": "^8.59.4",

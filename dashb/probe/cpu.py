@@ -10,51 +10,19 @@ from dashb.probe.types import MetricMap
 WINDOWS = os.name == "nt"
 
 METRICS = {
-    "cpu.utilization": {"unit": "%", "kind": "gauge", "subscribable": True},
-    "cpu.utilization_percore": {
-        "unit": "%",
-        "kind": "gauge",
-        "subscribable": True,
-    },
-    "cpu.logical_cores": {
-        "unit": "count",
-        "kind": "gauge",
-        "subscribable": False,
-    },
-    "cpu.physical_cores": {
-        "unit": "count",
-        "kind": "gauge",
-        "subscribable": False,
-    },
-    "cpu.temperature_package": {
-        "unit": "C",
-        "kind": "gauge",
-        "subscribable": True,
-    },
-    "cpu.voltage_average": {
-        "unit": "V",
-        "kind": "gauge",
-        "subscribable": True,
-    },
-    "cpu.voltage_percore": {
-        "unit": "V",
-        "kind": "gauge",
-        "subscribable": True,
-    },
-    "cpu.power_package": {"unit": "W", "kind": "gauge", "subscribable": True},
-    "cpu.power_percore": {"unit": "W", "kind": "gauge", "subscribable": True},
-    "cpu.clock_average": {"unit": "MHz", "kind": "gauge", "subscribable": True},
-    "cpu.clock_percore": {"unit": "MHz", "kind": "gauge", "subscribable": True},
-    "cpu.clock_effective_average": {
-        "unit": "MHz",
-        "kind": "gauge",
-        "subscribable": True,
-    },
-    "cpu.clock_effective_percore": {
-        "unit": "MHz",
-        "kind": "gauge",
-        "subscribable": True,
-    },
+    "cpu.utilization": {"unit": "%"},
+    "cpu.utilization.per_core": {"unit": "%"},
+    "cpu.cores.logical": {"unit": "count"},
+    "cpu.cores.physical": {"unit": "count"},
+    "cpu.temperature": {"unit": "C"},
+    "cpu.voltage": {"unit": "V"},
+    "cpu.voltage.per_core": {"unit": "V"},
+    "cpu.power": {"unit": "W"},
+    "cpu.power.per_core": {"unit": "W"},
+    "cpu.clock": {"unit": "MHz"},
+    "cpu.clock.per_core": {"unit": "MHz"},
+    "cpu.clock_effective": {"unit": "MHz"},
+    "cpu.clock_effective.per_core": {"unit": "MHz"},
 }
 
 _lhm_cpu_sensor_ids: dict[str, str | list[str]] | None = None
@@ -84,36 +52,44 @@ def supports_metric(metric: str) -> bool:
     return metric in get_supported_metrics()
 
 
+def unavailable_reason(metric: str) -> str:
+    if WINDOWS:
+        return "not_reported" if lhm.list_sensors() else "needs_helper"
+    if metric.startswith(("cpu.voltage", "cpu.power")):
+        return "unsupported_os"
+    return "not_reported"
+
+
 def collect_metric(metric: str) -> Any:
     if metric == "cpu.utilization":
         return psutil.cpu_percent(percpu=False)
-    if metric == "cpu.utilization_percore":
+    if metric == "cpu.utilization.per_core":
         if not _supports_per_core_utilization():
             raise KeyError(metric)
         return psutil.cpu_percent(percpu=True)
-    if metric == "cpu.logical_cores":
+    if metric == "cpu.cores.logical":
         return psutil.cpu_count(logical=True) or 0
-    if metric == "cpu.physical_cores":
+    if metric == "cpu.cores.physical":
         return psutil.cpu_count(logical=False) or 0
-    if metric == "cpu.temperature_package":
+    if metric == "cpu.temperature":
         if WINDOWS:
             return _read_lhm_value(metric)
         return _read_psutil_package_temperature()
-    if metric == "cpu.voltage_average":
-        return _average(_read_lhm_array("cpu.voltage_percore"))
-    if metric == "cpu.voltage_percore":
+    if metric == "cpu.voltage":
+        return _average(_read_lhm_array("cpu.voltage.per_core"))
+    if metric == "cpu.voltage.per_core":
         return _read_lhm_array(metric)
-    if metric == "cpu.power_package":
+    if metric == "cpu.power":
         return _read_lhm_value(metric)
-    if metric == "cpu.power_percore":
+    if metric == "cpu.power.per_core":
         return _read_lhm_array(metric)
-    if metric == "cpu.clock_average":
+    if metric == "cpu.clock":
         return _collect_clock_average()
-    if metric == "cpu.clock_percore":
+    if metric == "cpu.clock.per_core":
         return _collect_clock_percore()
-    if metric == "cpu.clock_effective_average":
+    if metric == "cpu.clock_effective":
         return _collect_clock_effective_average()
-    if metric == "cpu.clock_effective_percore":
+    if metric == "cpu.clock_effective.per_core":
         return _collect_clock_effective_percore()
     raise KeyError(metric)
 
@@ -163,37 +139,37 @@ def _read_psutil_package_temperature() -> float | None:
 
 
 def _metric_supported(metric: str) -> bool:
-    if metric in {"cpu.utilization", "cpu.logical_cores", "cpu.physical_cores"}:
+    if metric in {"cpu.utilization", "cpu.cores.logical", "cpu.cores.physical"}:
         return True
-    if metric == "cpu.utilization_percore":
+    if metric == "cpu.utilization.per_core":
         return _supports_per_core_utilization()
-    if metric == "cpu.temperature_package":
+    if metric == "cpu.temperature":
         if WINDOWS:
             return _supports_lhm_metric(metric)
         return _read_psutil_package_temperature() is not None
     if metric in {
-        "cpu.voltage_average",
-        "cpu.voltage_percore",
-        "cpu.power_package",
-        "cpu.power_percore",
+        "cpu.voltage",
+        "cpu.voltage.per_core",
+        "cpu.power",
+        "cpu.power.per_core",
     }:
         return WINDOWS and _supports_lhm_metric(metric)
-    if metric == "cpu.clock_average":
-        return (WINDOWS and _supports_lhm_metric("cpu.clock_average")) or (
+    if metric == "cpu.clock":
+        return (WINDOWS and _supports_lhm_metric("cpu.clock")) or (
             not WINDOWS and _clock_supported_non_windows()
         )
-    if metric == "cpu.clock_percore":
-        return (WINDOWS and _supports_lhm_metric("cpu.clock_percore")) or (
+    if metric == "cpu.clock.per_core":
+        return (WINDOWS and _supports_lhm_metric("cpu.clock.per_core")) or (
             not WINDOWS
             and _supports_per_core_utilization()
             and _clock_supported_non_windows()
         )
-    if metric == "cpu.clock_effective_average":
-        return (WINDOWS and _supports_lhm_metric("cpu.clock_effective_average")) or (
+    if metric == "cpu.clock_effective":
+        return (WINDOWS and _supports_lhm_metric("cpu.clock_effective")) or (
             not WINDOWS and _clock_supported_non_windows()
         )
-    if metric == "cpu.clock_effective_percore":
-        return (WINDOWS and _supports_lhm_metric("cpu.clock_effective_percore")) or (
+    if metric == "cpu.clock_effective.per_core":
+        return (WINDOWS and _supports_lhm_metric("cpu.clock_effective.per_core")) or (
             not WINDOWS
             and _supports_per_core_utilization()
             and _clock_supported_non_windows()
@@ -203,7 +179,7 @@ def _metric_supported(metric: str) -> bool:
 
 def _collect_clock_average() -> float | None:
     if WINDOWS:
-        return _read_lhm_value("cpu.clock_average")
+        return _read_lhm_value("cpu.clock")
 
     freq = psutil.cpu_freq(percpu=False)
     return freq.current if freq else None
@@ -211,22 +187,22 @@ def _collect_clock_average() -> float | None:
 
 def _collect_clock_percore() -> list[float | None]:
     if WINDOWS:
-        return _read_lhm_array("cpu.clock_percore")
+        return _read_lhm_array("cpu.clock.per_core")
     if not _supports_per_core_utilization():
-        raise KeyError("cpu.clock_percore")
+        raise KeyError("cpu.clock.per_core")
     freqs = psutil.cpu_freq(percpu=True)
     return [freq.current if freq else None for freq in freqs] if freqs else []
 
 
 def _collect_clock_effective_average() -> float | None:
     if WINDOWS:
-        return _read_lhm_value("cpu.clock_effective_average")
+        return _read_lhm_value("cpu.clock_effective")
     return _collect_clock_average()
 
 
 def _collect_clock_effective_percore() -> list[float | None]:
     if WINDOWS:
-        return _read_lhm_array("cpu.clock_effective_percore")
+        return _read_lhm_array("cpu.clock_effective.per_core")
     return _collect_clock_percore()
 
 
@@ -275,7 +251,7 @@ def _match_cpu_sensor_ids(sensors: list[lhm.Sensor]) -> dict[str, str | list[str
         name_contains=("package", "tdie", "tctl"),
     )
     if package_temperature and _has_usable_lhm_value(package_temperature):
-        sensor_ids["cpu.temperature_package"] = package_temperature.id
+        sensor_ids["cpu.temperature"] = package_temperature.id
 
     per_core_voltage = _matching_sensors(
         sensors,
@@ -289,8 +265,8 @@ def _match_cpu_sensor_ids(sensors: list[lhm.Sensor]) -> dict[str, str | list[str
         if _has_usable_lhm_value(sensor) and _is_reasonable_cpu_vid(sensor.value)
     ]
     if per_core_voltage:
-        sensor_ids["cpu.voltage_percore"] = [sensor.id for sensor in per_core_voltage]
-        sensor_ids["cpu.voltage_average"] = [sensor.id for sensor in per_core_voltage]
+        sensor_ids["cpu.voltage.per_core"] = [sensor.id for sensor in per_core_voltage]
+        sensor_ids["cpu.voltage"] = [sensor.id for sensor in per_core_voltage]
 
     package_power = _first_sensor(
         sensors,
@@ -298,7 +274,7 @@ def _match_cpu_sensor_ids(sensors: list[lhm.Sensor]) -> dict[str, str | list[str
         name_contains=("package",),
     )
     if package_power and _has_usable_lhm_value(package_power):
-        sensor_ids["cpu.power_package"] = package_power.id
+        sensor_ids["cpu.power"] = package_power.id
 
     per_core_power = _matching_sensors(
         sensors,
@@ -310,29 +286,30 @@ def _match_cpu_sensor_ids(sensors: list[lhm.Sensor]) -> dict[str, str | list[str
         sensor for sensor in per_core_power if _has_usable_lhm_value(sensor)
     ]
     if per_core_power:
-        sensor_ids["cpu.power_percore"] = [sensor.id for sensor in per_core_power]
+        sensor_ids["cpu.power.per_core"] = [sensor.id for sensor in per_core_power]
 
     package_clock = _first_sensor(
         sensors,
         sensor_type="Clock",
         name_contains=("package", "average"),
     )
-    if package_clock and _has_usable_lhm_value(package_clock):
-        sensor_ids["cpu.clock_average"] = package_clock.id
-    else:
-        per_core_clocks = _matching_sensors(
+    per_core_clocks = [
+        sensor
+        for sensor in _matching_sensors(
             sensors,
             sensor_type="Clock",
             name_contains=(),
             name_starts_with=("core #",),
         )
-        per_core_clocks = [
-            sensor
-            for sensor in per_core_clocks
-            if _has_usable_lhm_value(sensor) and "effective" not in sensor.name.lower()
-        ]
-        if per_core_clocks:
-            sensor_ids["cpu.clock_percore"] = [sensor.id for sensor in per_core_clocks]
+        if _has_usable_lhm_value(sensor) and "effective" not in sensor.name.lower()
+    ]
+    if per_core_clocks:
+        sensor_ids["cpu.clock.per_core"] = [sensor.id for sensor in per_core_clocks]
+    if package_clock and _has_usable_lhm_value(package_clock):
+        sensor_ids["cpu.clock"] = package_clock.id
+    elif per_core_clocks:
+        # Read as the average of the cores.
+        sensor_ids["cpu.clock"] = sensor_ids["cpu.clock.per_core"]
 
     effective_average = _first_sensor(
         sensors,
@@ -340,7 +317,7 @@ def _match_cpu_sensor_ids(sensors: list[lhm.Sensor]) -> dict[str, str | list[str
         name_contains=("effective",),
     )
     if effective_average and _has_usable_lhm_value(effective_average):
-        sensor_ids["cpu.clock_effective_average"] = effective_average.id
+        sensor_ids["cpu.clock_effective"] = effective_average.id
 
     effective_per_core = _matching_sensors(
         sensors,
@@ -352,7 +329,7 @@ def _match_cpu_sensor_ids(sensors: list[lhm.Sensor]) -> dict[str, str | list[str
         sensor for sensor in effective_per_core if _has_usable_lhm_value(sensor)
     ]
     if effective_per_core:
-        sensor_ids["cpu.clock_effective_percore"] = [
+        sensor_ids["cpu.clock_effective.per_core"] = [
             sensor.id for sensor in effective_per_core
         ]
 
@@ -365,7 +342,7 @@ def debug_lhm_cpu_sensor_matches() -> dict[str, list[dict[str, Any]]]:
         sensor for sensor in lhm.list_sensors() if sensor.hardware_type.lower() == "cpu"
     ]
     return {
-        "cpu.temperature_package": _sensor_debug_rows(
+        "cpu.temperature": _sensor_debug_rows(
             [
                 sensor
                 for sensor in sensors
@@ -373,7 +350,7 @@ def debug_lhm_cpu_sensor_matches() -> dict[str, list[dict[str, Any]]]:
                 and _name_contains_any(sensor, ("package", "tdie", "tctl"))
             ]
         ),
-        "cpu.voltage_percore": _sensor_debug_rows(
+        "cpu.voltage.per_core": _sensor_debug_rows(
             _matching_sensors(
                 sensors,
                 sensor_type="Voltage",
@@ -381,14 +358,14 @@ def debug_lhm_cpu_sensor_matches() -> dict[str, list[dict[str, Any]]]:
                 name_starts_with=("core #",),
             )
         ),
-        "cpu.power_package": _sensor_debug_rows(
+        "cpu.power": _sensor_debug_rows(
             [
                 sensor
                 for sensor in sensors
                 if sensor.type == "Power" and _name_contains_any(sensor, ("package",))
             ]
         ),
-        "cpu.power_percore": _sensor_debug_rows(
+        "cpu.power.per_core": _sensor_debug_rows(
             _matching_sensors(
                 sensors,
                 sensor_type="Power",
@@ -396,7 +373,7 @@ def debug_lhm_cpu_sensor_matches() -> dict[str, list[dict[str, Any]]]:
                 name_starts_with=("core #",),
             )
         ),
-        "cpu.clock_average": _sensor_debug_rows(
+        "cpu.clock": _sensor_debug_rows(
             [
                 sensor
                 for sensor in sensors
@@ -405,7 +382,7 @@ def debug_lhm_cpu_sensor_matches() -> dict[str, list[dict[str, Any]]]:
                 and "effective" not in sensor.name.lower()
             ]
         ),
-        "cpu.clock_percore": _sensor_debug_rows(
+        "cpu.clock.per_core": _sensor_debug_rows(
             [
                 sensor
                 for sensor in _matching_sensors(
@@ -417,7 +394,7 @@ def debug_lhm_cpu_sensor_matches() -> dict[str, list[dict[str, Any]]]:
                 if "effective" not in sensor.name.lower()
             ]
         ),
-        "cpu.clock_effective_average": _sensor_debug_rows(
+        "cpu.clock_effective": _sensor_debug_rows(
             [
                 sensor
                 for sensor in sensors
@@ -426,7 +403,7 @@ def debug_lhm_cpu_sensor_matches() -> dict[str, list[dict[str, Any]]]:
                 and "average" in sensor.name.lower()
             ]
         ),
-        "cpu.clock_effective_percore": _sensor_debug_rows(
+        "cpu.clock_effective.per_core": _sensor_debug_rows(
             _matching_sensors(
                 sensors,
                 sensor_type="Clock",
@@ -536,4 +513,5 @@ __all__ = [
     "debug_lhm_cpu_sensor_matches",
     "get_supported_metrics",
     "supports_metric",
+    "unavailable_reason",
 ]

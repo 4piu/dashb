@@ -7,42 +7,13 @@ type ThemeInfo = {
   path: string;
   description?: string;
   version?: string;
-  minServerVersion?: string;
+  preview?: string;
+  /** Why the theme can't be opened. */
+  problem?: string;
 };
-
-type ThemesResponse = {
-  serverVersion: string;
-  themes: ThemeInfo[];
-};
-
-const fallbackThemes: ThemeInfo[] = [
-  {
-    id: 'debug',
-    name: 'Debug',
-    path: '/theme/debug/',
-    description: 'Simple live metric list for Dashb development',
-  },
-];
-
-// Numeric, dot-separated version compare (e.g. "0.10.0" > "0.9.0"). Returns
-// > 0 if `a` is newer than `b`. Non-numeric segments are treated as 0 rather
-// than rejected outright, since this only gates an advisory warning badge.
-function compareVersions(a: string, b: string): number {
-  const partsA = a.split('.').map((part) => parseInt(part, 10) || 0);
-  const partsB = b.split('.').map((part) => parseInt(part, 10) || 0);
-  const length = Math.max(partsA.length, partsB.length);
-  for (let i = 0; i < length; i += 1) {
-    const diff = (partsA[i] ?? 0) - (partsB[i] ?? 0);
-    if (diff !== 0) {
-      return diff;
-    }
-  }
-  return 0;
-}
 
 function App() {
   const [themes, setThemes] = useState<ThemeInfo[]>([]);
-  const [serverVersion, setServerVersion] = useState<string | null>(null);
   const [status, setStatus] = useState('loading themes...');
 
   useEffect(() => {
@@ -53,22 +24,20 @@ function App() {
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
         }
-        return response.json() as Promise<ThemesResponse>;
+        return response.json() as Promise<{ themes: ThemeInfo[] }>;
       })
-      .then(({ serverVersion: version, themes: nextThemes }) => {
+      .then(({ themes: nextThemes }) => {
         if (cancelled) {
           return;
         }
         setThemes(nextThemes);
-        setServerVersion(version ?? null);
         setStatus(nextThemes.length ? 'choose a dashboard theme' : 'no themes found');
       })
       .catch(() => {
         if (cancelled) {
           return;
         }
-        setThemes(fallbackThemes);
-        setStatus('using bundled theme list');
+        setStatus('could not load the themes. Is Dashb running?');
       });
 
     return () => {
@@ -87,22 +56,24 @@ function App() {
 
         <div className="theme-list">
           {themes.map((theme) => {
-            const isIncompatible =
-              !!theme.minServerVersion &&
-              !!serverVersion &&
-              compareVersions(theme.minServerVersion, serverVersion) > 0;
-            return (
-              <a key={theme.id} className="theme-link" href={theme.path}>
+            const content = (
+              <>
+                {theme.preview && <img src={theme.preview} alt="" loading="lazy" />}
                 <span>
                   <strong>{theme.name}</strong>
-                  {theme.description ? <small>{theme.description}</small> : null}
-                  {isIncompatible ? (
-                    <small className="theme-warning">
-                      requires server v{theme.minServerVersion}+ (running v{serverVersion})
-                    </small>
-                  ) : null}
+                  {theme.description && <small>{theme.description}</small>}
+                  {theme.problem && <small className="theme-warning">{theme.problem}</small>}
                 </span>
-                {theme.version ? <em>v{theme.version}</em> : null}
+                {theme.version && <em>v{theme.version}</em>}
+              </>
+            );
+            return theme.problem ? (
+              <div key={theme.id} className="theme-link theme-broken">
+                {content}
+              </div>
+            ) : (
+              <a key={theme.id} className="theme-link" href={theme.path}>
+                {content}
               </a>
             );
           })}
