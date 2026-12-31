@@ -3,12 +3,12 @@
     "id": "meridian",
     "version": "0.1.0",
     "url": "https://github.com/4piu/dashb-themes/releases/download/meridian-v0.1.0/meridian.zip",
-    "sha256": "ddca2fcafd8388774bcd2d66089da0cbbc9cc8162327760a8095263af87439fd"
+    "sha256": "2b232bfccfc38c47b456c7b637c38b62b5c3d047d14a5fab4ccc0bc44d904bee"
   },
   {
     "id": "segments",
     "version": "0.2.0",
     "url": "https://github.com/4piu/dashb-themes/releases/download/segments-v0.2.0/segments.zip",
-    "sha256": "9d8b08b685adf65665d9f61e6e962d5bc47c69a3b7450f60d351a6ac120297f9"
+    "sha256": "e5b7b3de3c0c1826b6077dfb1281fb87874944a55ede555ca9bbdb4dc5abb779"
   }
 ]
