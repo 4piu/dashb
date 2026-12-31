@@ -5,7 +5,7 @@ Build with (from the project root, after building web-app/dist and the LHM helpe
 
     uv run pyinstaller dashb.spec --noconfirm
 
-Produces a single-file `dist/Dashb.exe`. See README.md for the full build pipeline
+Produces a single-file `dist/Dashb.exe`. See docs/CONTRIBUTING.md for the full build pipeline
 (web-app build, LHM helper publish) this spec assumes has already run.
 """
 

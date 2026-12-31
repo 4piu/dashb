@@ -1,22 +1,20 @@
 # Dashb
 
-A small Windows app that runs a local web server and serves a real-time system
-dashboard (CPU/GPU/RAM/network/disk) to any browser on your LAN. Point an old phone
-or tablet at it and turn it into a permanent PC monitor — no app install needed on
-the viewing device, just a browser.
+A real-time system dashboard for your PC, viewable from any browser on your LAN.
 
-![Segmented LED theme](docs/screenshots/segments-theme.png)
+- **A PC monitor on any screen** - point an old phone or tablet at your PC and get a
+  live CPU, GPU, RAM, network and disk dashboard. Up to 3 can be connected at once.
+- **Nothing to install on the viewing device** - it only needs a browser on your LAN,
+  and can add the dashboard to its home screen as a web app.
+- **One portable exe** - runs from the Windows system tray, with optional start on
+  sign-in.
+- **Themeable** - ships with a segmented LED/LCD theme, and installs custom themes
+  from a `.zip`.
+- **Deeper sensors when you want them** - a bundled LibreHardwareMonitor helper can
+  elevate to read values such as CPU temperature and power.
+- **Optional Basic Auth** - restrict who on your network can see it.
 
-## Features
-
-- Runs from the system tray; start/stop the server without closing the app.
-- Multiple selectable dashboard themes (a segmented LED/LCD theme is bundled), each
-  installable as a home-screen PWA on the viewing device.
-- Optional Basic Auth to restrict access.
-- Elevated sensor access on Windows (via a bundled LibreHardwareMonitor helper) for
-  readings that require admin rights, such as some CPU temperature/power sensors.
-- Custom themes: install a theme from a `.zip`, or drop one into the user themes
-  folder, from the GUI.
+![Segmented LED theme showing live system readings](docs/screenshots/segments-theme.webp)
 
 ## Download and run
 
@@ -70,34 +68,11 @@ Only Windows builds are published right now. The server and web themes are
 cross-platform, but macOS/Linux packaging hasn't been set up and validated yet —
 run from source (below) on those platforms in the meantime.
 
-## Building from source
+## Building from source and contributing
 
-Requires [uv](https://docs.astral.sh/uv/), [Bun](https://bun.sh/), and the
-[.NET 8 SDK](https://dotnet.microsoft.com/) (Windows only, for the sensor helper).
-
-```powershell
-# Web themes
-cd web-app
-bun install
-bun run build
-cd ..
-
-# Elevated sensor helper (Windows only)
-dotnet publish helpers/lhm-helper/Dashb.LhmHelper.csproj -c Release -r win-x64 --self-contained true
-
-# Run from source
-uv run python -m dashb
-```
-
-To produce a standalone `Dashb.exe` after the steps above:
-
-```powershell
-uv run pyinstaller dashb.spec --noconfirm
-```
-
-The build ends up at `dist/Dashb.exe`. A manually-triggered GitHub Actions workflow
-(`.github/workflows/release.yml`) runs this same pipeline and publishes the result
-as a GitHub Release.
+See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for setup, running from source, tests and
+building the exe. To make your own dashboard, see the
+[theme guide](web-app/README.md).
 
 ## License
 

@@ -1,54 +1,64 @@
-# React + TypeScript + Vite
+# Dashb themes
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A theme is a folder of static web files with a `theme.json`. The server serves it at
+`/theme/<id>/` and lists it in the theme selector.
 
-Currently, two official plugins are available:
+## theme.json
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+```json
+{
+  "id": "my-theme",
+  "name": "My Theme",
+  "version": "0.1.0",
+  "entry": "index.html",
+  "description": "Shown in the selector",
+  "author": "",
+  "minServerVersion": "0.1.0"
+}
+```
 
-## Expanding the ESLint configuration
+`id` may use lowercase letters, numbers, `-` and `_`. `entry` defaults to
+`index.html`. An older server shows a warning if it is below `minServerVersion`.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## A theme with no build step
 
-```js
-export default tseslint.config({
-  extends: [
-    // Remove ...tseslint.configs.recommended and replace with this
-    ...tseslint.configs.recommendedTypeChecked,
-    // Alternatively, use this for stricter rules
-    ...tseslint.configs.strictTypeChecked,
-    // Optionally, add this for stylistic rules
-    ...tseslint.configs.stylisticTypeChecked,
-  ],
-  languageOptions: {
-    // other options...
-    parserOptions: {
-      project: ['./tsconfig.node.json', './tsconfig.app.json'],
-      tsconfigRootDir: import.meta.dirname,
+```html
+<pre id="out">connecting...</pre>
+<script src="/theme-runtime.js"></script>
+<script>
+  const client = DashbRuntime.connectDashb({
+    onServerInfo: () =>
+      client.subscribe([{ metric: 'cpu.utilization', interval_ms: 1000 }]),
+    onSample: (message) => {
+      document.getElementById('out').textContent = message.values[0].value;
     },
-  },
-})
+  });
+</script>
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Save it as `index.html` next to `theme.json`. Zip them (at the root, or inside one
+folder) and use **Install theme** in the app, or copy the folder into
+`%APPDATA%\dashb\themes`. A user theme replaces a built-in one with the same `id`.
+A zip is limited to 50 MB uncompressed and 2000 entries.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+SDK behaviour to plan for:
 
-export default tseslint.config({
-  plugins: {
-    // Add the react-x and react-dom plugins
-    'react-x': reactX,
-    'react-dom': reactDom,
-  },
-  rules: {
-    // other rules...
-    // Enable its recommended typescript rules
-    ...reactX.configs['recommended-typescript'].rules,
-    ...reactDom.configs.recommended.rules,
-  },
-})
-```
+- Subscribe inside `onServerInfo`. It runs after every reconnect, and subscriptions
+  are not restored for you.
+- The client reconnects if nothing arrives for 3 seconds. If all your intervals are
+  longer, raise `staleTimeoutMs`.
+
+Metric names and messages are in the [protocol reference](../docs/protocol.md).
+
+## Adding a built-in theme
+
+1. Add `theme/<id>/index.html` and `theme/<id>/theme.json`.
+2. Put the source in `src/themes/<id>/`, importing from `../../theme-sdk`.
+3. Add the HTML file to `build.rollupOptions.input` in `vite.config.ts`.
+4. For home screen install, add `public/manifest-<id>.webmanifest` and link it from
+   the HTML.
+
+The build targets Safari 15 so that old phones and tablets keep working. Check new
+CSS and browser APIs against it.
+
+See [CONTRIBUTING.md](../docs/CONTRIBUTING.md) for build and run commands.
