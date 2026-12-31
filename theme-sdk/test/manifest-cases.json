@@ -1,5 +1,5 @@
 {
-  "note": "Used by theme-sdk/test and tests/test_theme.py, so that both apply the same rules. Changes to 'base'; null removes a field.",
+  "note": "Used by theme-sdk/test and tests/test_theme.py, so that both apply the same rules. Changes to 'base'; $remove names a field to leave out.",
   "base": {
     "apiVersion": 1,
     "id": "demo",
@@ -42,9 +42,21 @@
           "*"
         ]
       }
+    },
+    {
+      "apiVersion": 1.0
+    },
+    {
+      "version": " 1.0.0 "
     }
   ],
   "reject": [
+    [
+      {
+        "$remove": "apiVersion"
+      },
+      "apiVersion"
+    ],
     [
       {
         "apiVersion": null
@@ -68,6 +80,12 @@
         "apiVersion": 1.5
       },
       "apiVersion"
+    ],
+    [
+      {
+        "$remove": "id"
+      },
+      "\"id\""
     ],
     [
       {
@@ -173,6 +191,12 @@
     ],
     [
       {
+        "$remove": "metrics"
+      },
+      "\"metrics\""
+    ],
+    [
+      {
         "metrics": null
       },
       "\"metrics\""
@@ -210,6 +234,68 @@
         }
       },
       "metrics.optional"
+    ],
+    [
+      {
+        "name": null
+      },
+      "\"name\""
+    ],
+    [
+      {
+        "version": null
+      },
+      "\"version\""
+    ],
+    [
+      {
+        "entry": null
+      },
+      "\"entry\""
+    ],
+    [
+      {
+        "description": null
+      },
+      "\"description\""
+    ],
+    [
+      {
+        "author": null
+      },
+      "\"author\""
+    ],
+    [
+      {
+        "homepage": null
+      },
+      "\"homepage\""
+    ],
+    [
+      {
+        "preview": null
+      },
+      "\"preview\""
+    ],
+    [
+      {
+        "$remove": "name"
+      },
+      "\"name\""
+    ],
+    [
+      {
+        "$remove": "version"
+      },
+      "\"version\""
+    ],
+    [
+      {
+        "metrics": {
+          "required": null
+        }
+      },
+      "metrics.required"
     ]
   ]
 }

@@ -1,14 +1,18 @@
 // A stand-in for Dashb that invents its metrics, so themes can be developed and
 // tested without the app, and against PCs the author doesn't own.
 
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { readManifest } from './manifest.js';
 
 const SDK_FILE = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 const API_VERSION = 1;
+const MAX_SUBSCRIPTIONS = 128;
+const MIN_INTERVAL_MS = 200;
+const MAX_INTERVAL_MS = 60000;
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
 
@@ -155,7 +159,7 @@ function declares(theme, metric) {
 
 /**
  * Start a fake Dashb server. With `themeDir`, also serves that folder at
- * /theme/<id>/, using the id in its theme.json.
+ * /theme/<id>/, using the id in its theme.json. Throws if that file breaks the rules.
  */
 export async function startFakeServer({
   host = '127.0.0.1',
@@ -165,10 +169,16 @@ export async function startFakeServer({
   themeDir,
   log = () => {},
 } = {}) {
-  let theme = null;
-  if (themeDir) {
-    theme = JSON.parse(readFileSync(join(themeDir, 'theme.json'), 'utf8'));
-  }
+  let theme = themeDir ? readManifest(themeDir) : null;
+  /** Pick up changes to theme.json. */
+  const reloadTheme = () => {
+    try {
+      // The id is in the address this runs at, so a new one has to wait for a restart.
+      theme = { ...readManifest(themeDir), id: theme.id };
+    } catch (error) {
+      log(error.message);
+    }
+  };
   let metrics;
   const sessions = new Set();
   const undeclared = new Set();
@@ -195,7 +205,6 @@ export async function startFakeServer({
   set({ scenario, connection });
 
   const http = createServer((request, response) => {
-    const url = new URL(request.url, 'http://localhost');
     const reply = (code, type, body) => {
       response.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' });
       response.end(body);
@@ -209,8 +218,17 @@ export async function startFakeServer({
         'content-type': MIME[extname(path).toLowerCase()] ?? 'application/octet-stream',
         'cache-control': 'no-store',
       });
-      createReadStream(path).pipe(response);
+      createReadStream(path)
+        .on('error', () => response.destroy())
+        .pipe(response);
     };
+    let url;
+    try {
+      url = new URL(request.url, 'http://localhost');
+    } catch {
+      reply(400, 'text/plain', 'Bad address');
+      return;
+    }
 
     if (url.pathname === '/') {
       reply(200, MIME['.html'], controlPage());
@@ -231,6 +249,9 @@ export async function startFakeServer({
       } catch {
         reply(400, 'text/plain', 'Bad path');
         return;
+      }
+      if (!relative || relative === (theme.entry || 'index.html')) {
+        reloadTheme();
       }
       const path = resolve(root, relative || theme.entry || 'index.html');
       if (path.startsWith(root + sep)) {
@@ -262,7 +283,10 @@ ${theme ? `<p><a href="/theme/${theme.id}/" target="_blank">Open the theme</a> i
   };
 
   const sockets = new WebSocketServer({ server: http, path: '/ws' });
+  // It repeats the errors of `http`, which are handled below, and would crash without this.
+  sockets.on('error', () => {});
   sockets.on('connection', (socket) => {
+    /** What this client is subscribed to: metric -> { timer, interval }. */
     const timers = new Map();
     let greeted = false;
     const send = (message) => {
@@ -289,9 +313,27 @@ ${theme ? `<p><a href="/theme/${theme.id}/" target="_blank">Open the theme</a> i
     };
     const has = (metric) => Boolean(metrics.get(metric)?.read);
     const checkDeclared = (metric) => {
-      if (theme && !undeclared.has(metric) && !declares(theme, metric)) {
+      if (theme && typeof metric === 'string' && !undeclared.has(metric) && !declares(theme, metric)) {
         undeclared.add(metric);
         log(`"${metric}" is used but not declared in theme.json`);
+      }
+    };
+    const stop = (metric) => {
+      clearInterval(timers.get(metric)?.timer);
+      return timers.delete(metric);
+    };
+    const start = (metric, interval) => {
+      const previous = timers.get(metric)?.interval;
+      if (interval === previous) {
+        return;
+      }
+      stop(metric);
+      const sample = () => send({ type: 'sample', values: [value(metric)] });
+      const timer = setInterval(sample, interval);
+      timers.set(metric, { timer, interval });
+      // Like Dashb, sample at once only if this is new or faster.
+      if (previous === undefined || interval < previous) {
+        setImmediate(() => timers.get(metric)?.timer === timer && sample());
       }
     };
     const session = {
@@ -301,12 +343,7 @@ ${theme ? `<p><a href="/theme/${theme.id}/" target="_blank">Open the theme</a> i
         if (!greeted) {
           return;
         }
-        for (const [metric, timer] of timers) {
-          if (!has(metric)) {
-            clearInterval(timer);
-            timers.delete(metric);
-          }
-        }
+        [...timers.keys()].filter((metric) => !has(metric)).forEach(stop);
         const all = [...metrics];
         send({
           type: 'server_info',
@@ -317,7 +354,7 @@ ${theme ? `<p><a href="/theme/${theme.id}/" target="_blank">Open the theme</a> i
     };
     sessions.add(session);
     socket.on('close', () => {
-      timers.forEach((timer) => clearInterval(timer));
+      [...timers.keys()].forEach(stop);
       sessions.delete(session);
     });
     socket.on('error', () => {});
@@ -327,10 +364,15 @@ ${theme ? `<p><a href="/theme/${theme.id}/" target="_blank">Open the theme</a> i
       try {
         message = JSON.parse(String(data));
       } catch {
+        message = null;
+      }
+      if (!message || typeof message !== 'object' || Array.isArray(message)) {
         send({ type: 'error', code: 'invalid_json', message: 'Expected a JSON object' });
         return;
       }
-      const { type, id } = message;
+      const { type, id, metrics: names = [], subscriptions = [] } = message;
+      const invalid = (text, code = 'invalid_request') =>
+        send({ type: 'error', id, code, message: text });
       if (!greeted && type !== 'hello') {
         send({ type: 'error', id, code: 'hello_required', message: 'Send hello first' });
       } else if (type === 'hello') {
@@ -343,37 +385,43 @@ ${theme ? `<p><a href="/theme/${theme.id}/" target="_blank">Open the theme</a> i
         session.sendInfo();
       } else if (type === 'ping') {
         send({ type: 'pong', id });
+      } else if ((type === 'query' || type === 'unsubscribe') && !Array.isArray(names)) {
+        invalid('metrics must be a list');
+      } else if (type === 'subscribe' && !Array.isArray(subscriptions)) {
+        invalid('subscriptions must be a list');
+      } else if (type === 'subscribe' && subscriptions.length > MAX_SUBSCRIPTIONS) {
+        invalid('subscription count exceeds limit', 'too_many_subscriptions');
       } else if (type === 'query') {
-        message.metrics.forEach(checkDeclared);
+        names.forEach(checkDeclared);
         send({
           type: 'query_result',
           id,
-          values: message.metrics.filter(has).map(value),
-          rejected: message.metrics
+          values: names.filter(has).map(value),
+          rejected: names
             .filter((metric) => !has(metric))
             .map((metric) => ({ metric, reason: 'not_available' })),
         });
       } else if (type === 'subscribe') {
         const accepted = [];
-        for (const { metric, interval_ms } of message.subscriptions) {
+        const rejected = [];
+        for (const subscription of subscriptions) {
+          const { metric, interval_ms = MIN_INTERVAL_MS } = subscription ?? {};
           checkDeclared(metric);
           if (!has(metric)) {
-            continue;
+            rejected.push({ metric: metric ?? subscription, reason: 'not_available' });
+          } else if (typeof interval_ms !== 'number' || interval_ms <= 0) {
+            rejected.push({ metric, reason: 'invalid_interval' });
+          } else {
+            const interval = Math.trunc(
+              Math.max(MIN_INTERVAL_MS, Math.min(MAX_INTERVAL_MS, interval_ms)),
+            );
+            accepted.push({ metric, interval_ms: interval });
+            start(metric, interval);
           }
-          const interval = Math.max(200, Math.min(60000, interval_ms));
-          accepted.push({ metric, interval_ms: interval });
-          const sample = () => send({ type: 'sample', values: [value(metric)] });
-          clearInterval(timers.get(metric));
-          timers.set(metric, setInterval(sample, interval));
-          setImmediate(() => timers.has(metric) && has(metric) && sample());
         }
-        send({ type: 'subscribed', id, accepted, rejected: [] });
+        send({ type: 'subscribed', id, accepted, rejected });
       } else if (type === 'unsubscribe') {
-        message.metrics.forEach((metric) => {
-          clearInterval(timers.get(metric));
-          timers.delete(metric);
-        });
-        send({ type: 'unsubscribed', id, removed: message.metrics });
+        send({ type: 'unsubscribed', id, removed: names.filter(stop) });
       } else {
         send({ type: 'error', id, code: 'unknown_type', message: `Unknown message type: ${type}` });
       }

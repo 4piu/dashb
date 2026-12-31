@@ -24,6 +24,9 @@ The [theme SDK](../theme-sdk/README.md) implements this; the server side is in
 
 A `sample` may hold any number of values.
 
+`server_info` can come again at any time, when the PC's metrics change. It replaces the
+earlier one. Replies can come in a different order than the requests, so match them by `id`.
+
 ## Metrics
 
 Names and units are listed in [metrics.md](metrics.md). Which
@@ -43,6 +46,8 @@ Any metric can be queried or subscribed to. The `debug` theme shows the list liv
 - `interval_ms` is clamped to 200 - 60000.
 - Clients share one sampler per metric, running at the shortest interval requested.
   You may receive samples more often than you asked.
+- A client that reads too slowly misses samples, and is dropped when it takes no data for
+  15 seconds.
 
 ## Refused connections
 

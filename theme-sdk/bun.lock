@@ -5,7 +5,7 @@
     "": {
       "name": "dashb-theme-sdk",
       "dependencies": {
-        "fflate": "^0.8.4",
+        "fflate": "0.8.4",
         "ws": "^8.18.0",
       },
       "devDependencies": {

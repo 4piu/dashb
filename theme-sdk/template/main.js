@@ -32,6 +32,12 @@ dashb.onStatus(({ state, message }) => {
   }
 });
 
+// Metrics can go while connected, such as when a driver is updated.
+dashb.onMetrics(({ available }) => {
+  const names = new Set(available.map(({ name }) => name));
+  TILES.filter(({ metric }) => !names.has(metric)).forEach(({ metric }) => show(metric));
+});
+
 dashb.watch([...outputs.keys()], { intervalMs: 1000 }, ({ values }) => {
   // Holds only what just arrived.
   Object.entries(values).forEach(([metric, value]) => show(metric, value));

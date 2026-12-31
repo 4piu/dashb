@@ -7,14 +7,16 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from dashb.probe import MetricCatalog
 from dashb.server_constants import MIN_INTERVAL_MS, MAX_INTERVAL_MS
 
 logger = logging.getLogger(__name__)
 
-SendFn = Callable[[Dict[str, Any]], Awaitable[None]]
+# Hands a sample to a client. Must not wait for the network: samplers are shared, so one
+# slow client would hold up the others.
+SendFn = Callable[[Dict[str, Any]], None]
 
 
 @dataclass
@@ -62,10 +64,8 @@ class ProbeTask:
                     }
                 ],
             }
-            await asyncio.gather(
-                *[sub.send(payload) for sub in self.subscribers.values()],
-                return_exceptions=True,
-            )
+            for subscriber in list(self.subscribers.values()):
+                subscriber.send(payload)
 
             elapsed = (time.time() - started) * 1000
             sleep_ms = max(0, self.interval_ms - int(elapsed))

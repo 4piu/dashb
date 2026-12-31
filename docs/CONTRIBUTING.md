@@ -51,7 +51,7 @@ Things to know when running locally:
   [dashb-themes](https://github.com/4piu/dashb-themes). To bundle a local build of them, see
   [web-app](../web-app/README.md).
 - To see a theme on other hardware, run the fake server in `theme-sdk/` with
-  `bun bin/cli.js` and point `DASHB_DEV_SERVER` at `http://127.0.0.1:8090`.
+  `bun bin/cli.js dev` and point `DASHB_DEV_SERVER` at `http://127.0.0.1:8090`.
 - After a Python change, restart the server.
 - Only one GUI instance can run, and it shares its settings (in the registry) with
   an installed copy.

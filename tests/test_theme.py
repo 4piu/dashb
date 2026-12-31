@@ -53,8 +53,8 @@ class ManifestTests(unittest.TestCase):
 
         def parse(changes):
             merged = {**cases["base"], **changes}
-            text = json.dumps({key: value for key, value in merged.items() if value is not None})
-            return parse_manifest(text, Path())
+            merged.pop(merged.pop("$remove", None), None)
+            return parse_manifest(json.dumps(merged), Path())
 
         for changes in cases["accept"]:
             with self.subTest(changes):

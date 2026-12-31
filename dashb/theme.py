@@ -148,6 +148,8 @@ def parse_manifest(text: str, path: Path) -> Theme:
 
     # First, because another version may define the other fields differently.
     api_version = manifest.get("apiVersion")
+    if type(api_version) is float and api_version.is_integer():
+        api_version = int(api_version)  # JSON does not tell 1.0 from 1
     if type(api_version) is not int or api_version < 1:
         raise ThemeError('theme.json: "apiVersion" must be a whole number, such as 1')
     if api_version > max(SUPPORTED_API_VERSIONS):

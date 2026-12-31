@@ -43,7 +43,7 @@ different PCs and connection problems. The quickest start:
 
 ```sh
 npx dashb-theme-sdk init my-theme   # plain HTML, no build step
-npx dashb-theme-sdk my-theme        # try it with made-up metrics
+npx dashb-theme-sdk dev my-theme    # try it with made-up metrics
 npx dashb-theme-sdk pack my-theme   # check it and make my-theme.zip
 ```
 
@@ -52,7 +52,6 @@ npx dashb-theme-sdk pack my-theme   # check it and make my-theme.zip
 - For home screen install, include a web app manifest with `"start_url": "./"` and
   `"scope": "/"`, so the theme selector opens inside the installed app.
 - All themes share one browser storage. Start your keys with the theme's id.
-
 - Support Safari 15 if you can. Old phones and tablets are often limited to it.
 
 To install a theme, use **Themes > Install From Zip** in the app, or copy its folder into
@@ -90,6 +89,7 @@ file listing any number of themes, which they add under **Themes > Get More > Re
 ```
 
 - `dashb-theme-sdk pack` prints the `versions` entry; add the address of the zip.
+  It leaves out hidden files, and zips next to `theme.json`.
 - `url` and `preview` may be relative to the registry's address. Everything must be
   `https`.
 - Dashb offers the newest version whose `apiVersion` it supports, so keep old ones listed.

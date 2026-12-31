@@ -18,7 +18,7 @@ class SharedSamplingTests(unittest.TestCase):
             received = {"slow": 0, "fast": 0}
 
             def subscribe(client, interval_ms):
-                async def send(_message):
+                def send(_message):
                     received[client] += 1
 
                 registry.subscribe("m", interval_ms, client, send)

@@ -32,7 +32,10 @@ from dashb.server_constants import (
     SUPPORTED_API_VERSIONS,
     MIN_INTERVAL_MS,
     MAX_INTERVAL_MS,
+    MAX_PARALLEL_QUERIES,
     MAX_SUBSCRIPTIONS,
+    PING_INTERVAL_S,
+    SEND_TIMEOUT_S,
     DEFAULT_MAX_CLIENTS,
     MAX_CLIENTS_LIMIT,
 )
@@ -308,26 +311,57 @@ class WebSocketSession:
         # while still in this session's own request context, so sends always
         # target the right socket regardless of which task calls send_json().
         self._ws = websocket._get_current_object()
+        # Latest unsent sample per metric. A client that can't keep up skips samples
+        # instead of falling behind.
+        self._samples: Dict[str, Dict[str, Any]] = {}
+        self._samples_ready = asyncio.Event()
+        self._queries: Set[asyncio.Task] = set()
 
     async def run(self):
         active_client_ids.add(self.client_id)
         logger.debug(f"Client {self.client_id} connected")
+        tasks = {
+            asyncio.create_task(self._receive_messages()),
+            asyncio.create_task(self._send_samples()),
+        }
         try:
-            while True:
-                await self.handle_raw_message(await websocket.receive())
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        except TimeoutError:
+            logger.warning(f"Dropped client {self.client_id}: it stopped taking data")
         except asyncio.CancelledError:
             logger.debug(f"Client {self.client_id} websocket task cancelled")
             raise
         except Exception:
             logger.exception(f"Client {self.client_id} websocket session failed")
         finally:
+            for task in tasks | self._queries:
+                task.cancel()
             probe_registry.unsubscribe_client(self.client_id)
             active_client_ids.discard(self.client_id)
             logger.debug(f"Client {self.client_id} disconnected")
 
+    async def _receive_messages(self):
+        while True:
+            await self.handle_raw_message(await self._ws.receive())
+
+    def queue_sample(self, sample: Dict[str, Any]) -> None:
+        self._samples[sample["values"][0]["metric"]] = sample
+        self._samples_ready.set()
+
+    async def _send_samples(self):
+        while True:
+            await self._samples_ready.wait()
+            self._samples_ready.clear()
+            while self._samples:
+                metric = next(iter(self._samples))
+                await self.send_json(self._samples.pop(metric))
+
     async def send_json(self, message: Dict[str, Any]):
-        async with self.send_lock:
-            await self._ws.send(json.dumps(to_json_safe(message), allow_nan=False))
+        text = json.dumps(to_json_safe(message), allow_nan=False)
+        async with asyncio.timeout(SEND_TIMEOUT_S), self.send_lock:
+            await self._ws.send(text)
 
     async def send_error(
         self, code: str, message: str, req_id: Optional[str] = None
@@ -442,6 +476,20 @@ class WebSocketSession:
             await self.send_error("invalid_request", "metrics must be a list", req_id)
             return
 
+        # In the background, because a slow sensor must not delay the replies to pings: the
+        # client would take the server for dead, reconnect and ask again, forever.
+        if len(self._queries) >= MAX_PARALLEL_QUERIES:
+            await asyncio.wait(self._queries, return_when=asyncio.FIRST_COMPLETED)
+        task = asyncio.create_task(self._answer_query(req_id, metrics))
+        self._queries.add(task)
+        task.add_done_callback(self._query_done)
+
+    def _query_done(self, task: asyncio.Task) -> None:
+        self._queries.discard(task)
+        if not task.cancelled() and task.exception():
+            logger.debug(f"Client {self.client_id} query failed: {task.exception()!r}")
+
+    async def _answer_query(self, req_id: Any, metrics: list):
         values = []
         rejected = []
         for metric in metrics:
@@ -494,12 +542,15 @@ class WebSocketSession:
         accepted = []
         rejected = []
         for subscription in subscriptions:
+            if not isinstance(subscription, dict):
+                rejected.append({"metric": subscription, "reason": "not_available"})
+                continue
             metric = subscription.get("metric")
             interval = subscription.get("interval_ms", MIN_INTERVAL_MS)
             if not metric_catalog.has(metric):
                 rejected.append({"metric": metric, "reason": "not_available"})
                 continue
-            if not isinstance(interval, (int, float)) or interval <= 0:
+            if not isinstance(interval, (int, float)) or not 0 < interval < math.inf:
                 rejected.append({"metric": metric, "reason": "invalid_interval"})
                 continue
 
@@ -510,7 +561,7 @@ class WebSocketSession:
                 metric=metric,
                 interval_ms=clamped,
                 client_id=self.client_id,
-                send=self.send_json,
+                send=self.queue_sample,
             )
 
         await self.send_json(
@@ -535,9 +586,10 @@ class WebSocketSession:
 
         removed = []
         for metric in metrics:
-            if metric not in self.subscriptions:
+            if not isinstance(metric, str) or metric not in self.subscriptions:
                 continue
             self.subscriptions.remove(metric)
+            self._samples.pop(metric, None)
             probe_registry.unsubscribe(metric=metric, client_id=self.client_id)
             removed.append(metric)
 
@@ -602,6 +654,7 @@ def run_server() -> None:
     config.access_log_format = '%(h)s "%(r)s" %(s)s %(b)s'
     config.errorlog = logger
     config.bind = [f"{host}:{port}"]
+    config.websocket_ping_interval = PING_INTERVAL_S
 
     # Handle graceful shutdown
     loop = asyncio.new_event_loop()

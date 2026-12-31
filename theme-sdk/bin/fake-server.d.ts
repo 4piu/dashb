@@ -16,7 +16,7 @@ export function knownMetrics(): string[];
 
 /**
  * Start a fake Dashb server. With `themeDir`, also serves that folder at
- * /theme/<id>/, using the id in its theme.json.
+ * /theme/<id>/, using the id in its theme.json. Throws if that file breaks the rules.
  */
 export function startFakeServer(options?: {
   host?: string;

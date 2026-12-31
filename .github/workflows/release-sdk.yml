@@ -21,7 +21,8 @@ jobs:
         working-directory: theme-sdk
     steps:
       - uses: actions/checkout@v6
-      - uses: oven-sh/setup-bun@v2
+      # Pinned, because whatever runs here can publish as us.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -29,5 +30,9 @@ jobs:
           package-manager-cache: false
       - run: bun install --frozen-lockfile
       - run: bun run test
+      # The tests run in Bun, but most people will use Node.
+      - run: |
+          node bin/cli.js init "$RUNNER_TEMP/my-theme"
+          node bin/cli.js pack "$RUNNER_TEMP/my-theme" --out "$RUNNER_TEMP/my-theme.zip"
       # Fails if this version was already published.
       - run: npm publish

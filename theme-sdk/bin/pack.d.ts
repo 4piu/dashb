@@ -17,8 +17,14 @@ export function checkManifest(manifest: unknown): asserts manifest is Manifest;
 /**
  * Check and zip a theme folder. The same files always give the same bytes. Throws if
  * Dashb would refuse the theme.
+ *
+ * Leaves out hidden files, zips next to theme.json (usually earlier results) and the paths
+ * in `exclude`.
  */
-export function packTheme(folder: string): {
+export function packTheme(
+  folder: string,
+  options?: { exclude?: string[] },
+): {
   manifest: Manifest;
   zip: Uint8Array;
   sha256: string;

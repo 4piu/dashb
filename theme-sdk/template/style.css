@@ -1,5 +1,9 @@
 body {
+  box-sizing: border-box;
   margin: 0;
+  /* Keeps clear of notches and rounded corners. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
   min-height: 100vh;
   display: flex;
   flex-direction: column;
