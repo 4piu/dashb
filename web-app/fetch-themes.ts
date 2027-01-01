@@ -1,17 +1,18 @@
-// Puts the stock themes listed in stock-themes.json into dist/theme/<id>/. They come from
-// https://github.com/4piu/dashb-themes, and downloads are kept for the next build.
+// Puts the zips of the stock themes listed in stock-themes.json into dist/starter-themes/, for
+// Dashb to install on its first run. They come from https://github.com/4piu/dashb-themes, and
+// downloads are kept for the next build.
 //
 // To bundle themes built locally instead, run `bun run pack` in dashb-themes and set
 // DASHB_THEMES_DIR to its `out` folder.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, resolve, sep } from 'node:path'
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { unzipSync } from 'fflate'
 
 type StockTheme = { id: string; version: string; url: string; sha256: string }
 
 const webApp = fileURLToPath(new URL('.', import.meta.url))
+const output = resolve(webApp, 'dist/starter-themes')
 const cache = resolve(webApp, 'node_modules/.cache/dashb-themes')
 const localDir = process.env.DASHB_THEMES_DIR
 const themes: StockTheme[] = JSON.parse(readFileSync(resolve(webApp, 'stock-themes.json'), 'utf8'))
@@ -38,22 +39,8 @@ async function load({ id, version, url, sha256 }: StockTheme): Promise<Uint8Arra
   return zip
 }
 
+mkdirSync(output, { recursive: true })
 for (const theme of themes) {
-  const files = unzipSync(await load(theme))
-  const { id, version } = JSON.parse(new TextDecoder().decode(files['theme.json']))
-  if (id !== theme.id || (version !== theme.version && !localDir)) {
-    throw new Error(`Expected ${theme.id} ${theme.version}, but the package is ${id} ${version}`)
-  }
-  const folder = resolve(webApp, 'dist/theme', id)
-  for (const [name, content] of Object.entries(files)) {
-    const path = resolve(folder, name)
-    if (!path.startsWith(folder + sep)) {
-      throw new Error(`${id} has an unsafe path: ${name}`)
-    }
-    if (!name.endsWith('/')) {
-      mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, content)
-    }
-  }
-  console.log(`added theme ${id} ${version}${localDir ? ' (local build)' : ''}`)
+  writeFileSync(resolve(output, `${theme.id}.zip`), await load(theme))
+  console.log(`added theme ${theme.id} ${localDir ? '(local build)' : theme.version}`)
 }

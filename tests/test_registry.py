@@ -107,33 +107,22 @@ class ParseTests(unittest.TestCase):
 class SourceTests(TempDirTest):
     def setUp(self):
         super().setUp()
-        self.builtin, self.user = self.tmp / "builtin", self.tmp / "user" / "themes"
+        self.user = self.tmp / "user" / "themes"
 
     def used(self):
-        return next(t for t in discover_themes([self.builtin, self.user]) if t.id == "demo")
+        return next(t for t in discover_themes([self.user]) if t.id == "demo")
 
     def update(self, *registries):
         theme = self.used()
-        source = update_source(theme, self.user, read_records(self.user))
+        source = update_source(theme, read_records(self.user))
         found = find_update(theme, source, registries)
         return found and found[1].version
 
     def install(self, version, url=""):
         install_theme_from_zip(self.write_zip(manifest(version=version)), self.user, url, "Test")
 
-    def test_newer_built_in_beats_only_a_registry_copy(self):
-        self.write_theme("builtin/demo", manifest(version="2.0.0"))
-        self.install("1.0.0", URL)
-        self.assertEqual(self.used().version, "2.0.0")
-        self.install("2.1.0", URL)
-        self.assertEqual(self.used().version, "2.1.0")
-        self.install("1.0.0")
-        self.assertEqual(self.used().version, "1.0.0")
-
     def test_updates_come_only_from_the_source(self):
         here, stock = registry(release("3.0.0")), registry(release("4.0.0"), url=STOCK_REGISTRY)
-        self.write_theme("builtin/demo", manifest(version="1.0.0"))
-        self.assertEqual(self.update(here, stock), "4.0.0")
         self.install("2.0.0", URL)
         self.assertEqual(self.update(here, stock), "3.0.0")
         self.install("3.0.0", URL)
@@ -142,7 +131,6 @@ class SourceTests(TempDirTest):
         self.assertIsNone(self.update(here, stock))
 
     def test_a_copy_swapped_by_hand_loses_its_record(self):
-        self.write_theme("builtin/demo", manifest(version="2.0.0"))
         self.install("1.0.0", URL)
         (self.user / "demo/theme.json").write_text(manifest(version="0.5.0"))
         self.assertEqual(self.used().version, "0.5.0")

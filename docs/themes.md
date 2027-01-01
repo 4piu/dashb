@@ -55,8 +55,9 @@ npx dashb-theme-sdk pack my-theme   # check it and make my-theme.zip
 - Support Safari 15 if you can. Old phones and tablets are often limited to it.
 
 To install a theme, use **Themes > Install From Zip** in the app, or copy its folder into
-`%APPDATA%\dashb\themes`. It replaces a built-in theme with the same `id`. A zip has the
-files at its root or inside one folder, with at most 50 MB uncompressed and 2000 entries.
+`%APPDATA%\dashb\themes`. Installing replaces a theme with the same `id`, except `debug`,
+which is built into Dashb. A zip has the files at its root or inside one folder, with at
+most 50 MB uncompressed and 2000 entries.
 If a theme can't be opened, the app and the theme selector say why.
 
 ## Publishing

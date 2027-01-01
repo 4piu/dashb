@@ -48,8 +48,9 @@ Things to know when running locally:
   `http://localhost:5173/` or `/theme/debug/`. It takes live data from a Dashb server on
   port 8080; set `DASHB_DEV_SERVER` (such as `http://localhost:3000`) for another address.
 - The other stock themes are developed in
-  [dashb-themes](https://github.com/4piu/dashb-themes). To bundle a local build of them, see
-  [web-app](../web-app/README.md).
+  [dashb-themes](https://github.com/4piu/dashb-themes). To ship a local build of them, see
+  [web-app](../web-app/README.md). Dashb installs them into the user themes folder on its
+  first run, which is when `installed-themes.json` next to that folder doesn't exist.
 - To see a theme on other hardware, run the fake server in `theme-sdk/` with
   `bun bin/cli.js dev` and point `DASHB_DEV_SERVER` at `http://127.0.0.1:8090`.
 - After a Python change, restart the server.
@@ -147,8 +148,8 @@ uv run pyinstaller dashb.spec --noconfirm   # -> dist/Dashb.exe
 
 To release:
 
-1. To ship newer stock themes, update
-   [web-app/stock-themes.json](../web-app/README.md).
+1. To give new installs newer stock themes, update
+   [web-app/stock-themes.json](../web-app/README.md). Existing ones update from the registry.
 2. Set the new version in both `pyproject.toml` and `dashb/__init__.py` (a test
    checks that they match), then run `uv lock`.
 3. Push to `main`.

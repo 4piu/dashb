@@ -4,7 +4,7 @@ import logging
 import time
 from typing import Callable, Optional
 
-from PySide6.QtCore import QObject, QSettings, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtNetwork import (
     QNetworkAccessManager,
@@ -263,15 +263,14 @@ class RegistryTab(QWidget):
     install_requested = Signal(object)
 
     def __init__(
-        self, service: RegistryService, status_of: Callable[[Listing], tuple[str, str]], parent=None
+        self, service: RegistryService, status_of: Callable[[Listing], tuple[str, str, bool]], parent=None
     ):
         super().__init__(parent)
         self.service = service
-        # listing -> (status text, install button text or "" if there is nothing to do)
+        # listing -> (status text, install button text, whether it can be pressed)
         self.status_of = status_of
         self.busy = False
         self.previews: dict[str, QPixmap] = {}
-        self.listings: list[Listing] = []
 
         self.message = QLabel(self)
         self.message.setWordWrap(True)
@@ -315,15 +314,15 @@ class RegistryTab(QWidget):
             self.service.refresh()
 
     def current(self) -> Optional[Listing]:
-        row = self.table.indexOfTopLevelItem(self.table.currentItem())
-        return self.listings[row] if row >= 0 else None
+        item = self.table.currentItem()
+        return item.data(0, Qt.ItemDataRole.UserRole) if item else None
 
     def set_busy(self, busy: bool) -> None:
         self.busy = busy
         self.refresh_table()
 
     def refresh_table(self) -> None:
-        current = self.current() if self.table.topLevelItemCount() else None
+        current = self.current()
         lines = [
             f"{self._registry_name(url)} could not be loaded: {error}"
             for url, error in self.service.errors.items()
@@ -336,7 +335,6 @@ class RegistryTab(QWidget):
         self.message.setVisible(bool(lines))
         self.button_refresh.setEnabled(not self.service.loading)
 
-        self.listings = []
         self.table.clear()
         for url in self.service.addresses():
             registry = self.service.registries.get(url)
@@ -350,7 +348,7 @@ class RegistryTab(QWidget):
                         self.status_of(listing)[0],
                     ]
                 )
-                self.listings.append(listing)
+                item.setData(0, Qt.ItemDataRole.UserRole, listing)
                 self.table.addTopLevelItem(item)
                 if current and (listing.registry, listing.id) == (current.registry, current.id):
                     self.table.setCurrentItem(item)
@@ -364,9 +362,9 @@ class RegistryTab(QWidget):
 
     def _show_details(self, *_args) -> None:
         listing = self.current()
-        action = self.status_of(listing)[1] if listing else ""
-        self.button_install.setText(action or "Install")
-        self.button_install.setEnabled(bool(action) and not self.busy)
+        _, action, possible = self.status_of(listing) if listing else ("", "Install", False)
+        self.button_install.setText(action)
+        self.button_install.setEnabled(possible and not self.busy)
         self.details.clear()
         if not listing:
             return

@@ -1,19 +1,20 @@
 # Web app
 
-The theme selector, the `debug` theme, and the build that bundles the stock themes. To make
+The theme selector, the `debug` theme, and the build that adds the stock themes. To make
 a theme, see the [theme guide](../docs/themes.md).
 
 | Path | Contents |
 | --- | --- |
 | `src/theme-selector/` | The page at `/` |
 | `theme/debug/` | The `debug` theme. `public/` holds its `theme.json`, preview and icons. |
-| `stock-themes.json` | Versions of the [stock themes](https://github.com/4piu/dashb-themes) to bundle |
+| `stock-themes.json` | Versions of the [stock themes](https://github.com/4piu/dashb-themes) to ship |
 
 `bun run build` builds the selector and `debug`, compiles the [theme SDK](../theme-sdk/README.md)
-to `/sdk/v1.js`, and downloads the stock themes into `dist/theme/`.
+to `/sdk/v1.js`, and downloads the stock themes' zips into `dist/starter-themes/`. Dashb
+installs those on its first run only. `debug` is the one theme that is part of the app.
 
 To update a stock theme, copy its version, address and checksum from
-[registry.json](https://github.com/4piu/dashb-themes/blob/main/registry.json). To bundle
+[registry.json](https://github.com/4piu/dashb-themes/blob/main/registry.json). To ship
 themes you built yourself, run `bun run pack` in `dashb-themes` and set `DASHB_THEMES_DIR`
 to its `out` folder.
 

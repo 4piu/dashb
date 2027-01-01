@@ -2,6 +2,9 @@
 
 A theme copied in by hand has no record. Neither, in effect, has one that was swapped by
 hand later: the record only counts while the version still matches.
+
+The file is created by the first install and never deleted, so without it Dashb has not
+run before.
 """
 
 import json
@@ -25,6 +28,10 @@ class Record:
 
 def _path(theme_root: Path) -> Path:
     return theme_root.parent / FILE_NAME
+
+
+def has_records(theme_root: Path) -> bool:
+    return _path(theme_root).exists()
 
 
 def read_records(theme_root: Path) -> Dict[str, Record]:

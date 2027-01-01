@@ -38,6 +38,9 @@ Host, port, the number of connected clients, and Basic Auth can be changed from
 dashboard page counts as one client. Dashb offers to restart the server when a change
 needs it.
 
+The first run installs two themes, Meridian and Segmented LED. They update separately from
+Dashb, and you can remove them; only the plain Debug theme is always there.
+
 **Themes** lists, installs, updates and removes themes, and shows what a theme needs that
 your PC doesn't have. **Get More** in that window offers themes from online lists called
 registries. Dashb only goes online when you open that tab, check for updates, or turn on

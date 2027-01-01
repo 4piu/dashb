@@ -4,7 +4,6 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Dict, Iterable, Optional, Tuple
 from urllib.parse import urljoin, urlsplit
 
@@ -20,8 +19,8 @@ from dashb.theme import (
 )
 from dashb.theme_records import Record
 
-# Compiled into every release, so it must keep working. Also where the built-in themes
-# come from, which is why they are updated from here.
+# Compiled into every release, so it must keep working. The themes installed by the first
+# run are updated from here.
 STOCK_REGISTRY = "https://raw.githubusercontent.com/4piu/dashb-themes/main/registry.json"
 STOCK_NAME = "Dashb stock themes"
 FORMAT_VERSION = 1
@@ -178,9 +177,7 @@ def find_update(
     return None
 
 
-def update_source(theme: Theme, user_root: Path, records: Dict[str, Record]) -> Optional[str]:
+def update_source(theme: Theme, records: Dict[str, Record]) -> Optional[str]:
     """The registry a theme gets updates from, if any."""
-    if theme.path.parent != user_root:
-        return STOCK_REGISTRY
     record = record_for(theme, records)
     return record.registry if record else None

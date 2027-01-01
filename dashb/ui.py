@@ -30,6 +30,8 @@ from dashb import auth, startup
 from dashb.server_constants import DEFAULT_MAX_CLIENTS, MAX_CLIENTS_LIMIT
 from dashb.metric_report import REPORT_ENV, MetricReport
 from dashb.ui_metrics import MetricsWindow
+from dashb.theme import default_starter_theme_root, default_user_theme_root
+from dashb.theme_install import install_starter_themes
 from dashb.ui_themes import ThemesWindow
 
 ICON_DIR = app_root() / "dashb" / "assets"
@@ -707,6 +709,7 @@ def launch_application(args):
         logger.warning("Dashb is already running; showing the existing window instead.")
         sys.exit(0)
 
+    install_starter_themes(default_starter_theme_root(), default_user_theme_root())
     window = MainWindow()
     _activate_window_for_later_launches(single_instance_server, window)
     # Keep the listener alive for the app's lifetime by anchoring it to the window.

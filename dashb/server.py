@@ -21,12 +21,14 @@ from dashb.scheduler import ProbeRegistry
 from dashb.theme import (
     default_webroot,
     default_builtin_theme_root,
+    default_starter_theme_root,
     default_user_theme_root,
     discover_themes,
     find_theme,
     resolve_theme_asset,
     resolve_webroot_asset,
 )
+from dashb.theme_install import install_starter_themes
 from dashb.server_constants import (
     API_VERSION,
     SUPPORTED_API_VERSIONS,
@@ -43,8 +45,6 @@ from dashb.server_constants import (
 WEBROOT = default_webroot()
 BUILTIN_THEME_ROOT = default_builtin_theme_root(WEBROOT)
 USER_THEME_ROOT = default_user_theme_root()
-# User themes are scanned second so a user-installed theme overrides a
-# built-in theme of the same id.
 THEME_ROOTS = [BUILTIN_THEME_ROOT, USER_THEME_ROOT]
 
 logging.config.dictConfig(
@@ -647,6 +647,7 @@ def run_server() -> None:
     logger.info(f"Web root: {WEBROOT}")
     logger.info(f"Built-in theme root: {BUILTIN_THEME_ROOT}")
     logger.info(f"User theme root: {USER_THEME_ROOT}")
+    install_starter_themes(default_starter_theme_root(), USER_THEME_ROOT)
     logger.info(f"Starting server...")
 
     config = Config()

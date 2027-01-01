@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 from dashb.paths import app_root
 from dashb.server_constants import SUPPORTED_API_VERSIONS
-from dashb.theme_records import Record, read_records
+from dashb.theme_records import Record
 
 # Ids are folder names, so names Windows reserves for devices are out.
 THEME_ID_PATTERN = re.compile(
@@ -69,8 +69,13 @@ def default_webroot() -> Path:
 
 
 def default_builtin_theme_root(webroot: Optional[Path] = None) -> Path:
-    """Themes shipped inside the app bundle. Replaced whenever the app is rebuilt/updated."""
+    """Themes that are part of the app: only `debug`, so that one always works."""
     return (webroot or default_webroot()) / "theme"
+
+
+def default_starter_theme_root() -> Path:
+    """Zips of the themes that the first run installs."""
+    return default_webroot() / "starter-themes"
 
 
 def default_user_theme_root() -> Path:
@@ -245,30 +250,17 @@ def themes_in(root: Path) -> List[Theme]:
 
 
 def discover_themes(theme_roots: Sequence[Path]) -> List[Theme]:
-    """Scan theme_roots in order and merge by id, later roots overriding earlier ones.
-
-    This lets a user-installed theme override a built-in theme of the same id when
-    theme_roots is [builtin_root, user_root]. Exceptions: a theme that can't be opened
-    never overrides one that can, and one from a registry never overrides a newer one, so
-    that updating Dashb also updates its themes. Zips and copied folders were chosen
-    deliberately, so they do.
+    """The theme to use for each id. Earlier roots win, so a built-in theme can't be
+    replaced when theme_roots is [builtin_root, user_root].
     """
     by_id: Dict[str, Theme] = {}
     for root in theme_roots:
-        records = read_records(root)
-        # If two folders have the same id, the one named after it wins: that is where
-        # installing puts themes.
-        for theme in sorted(themes_in(root), key=lambda theme: theme.path.name == theme.id):
-            current = by_id.get(theme.id)
-            if current and not current.problem:
-                record = record_for(theme, records)
-                if theme.problem or (
-                    record
-                    and record.registry
-                    and version_key(theme.version) < version_key(current.version)
-                ):
-                    continue
-            by_id[theme.id] = theme
+        # If two folders have the same id, prefer one that can be opened, then the one
+        # named after the id: that is where installing puts themes.
+        for theme in sorted(
+            themes_in(root), key=lambda theme: (bool(theme.problem), theme.path.name != theme.id)
+        ):
+            by_id.setdefault(theme.id, theme)
     return sorted(by_id.values(), key=lambda theme: theme.id)
 
 

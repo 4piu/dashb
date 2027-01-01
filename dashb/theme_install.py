@@ -9,6 +9,7 @@ place as the last step.
 """
 
 import hashlib
+import logging
 import shutil
 import tempfile
 import zipfile
@@ -18,8 +19,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Iterator
 
-from dashb.theme import Theme, ThemeError, load_theme
-from dashb.theme_records import Record, write_record
+from dashb.registry import STOCK_NAME, STOCK_REGISTRY
+from dashb.theme import Theme, ThemeError, load_theme, themes_in
+from dashb.theme_records import Record, has_records, write_record
+
+logger = logging.getLogger(__name__)
 
 # Themes are static HTML/CSS/JS/fonts/small images - generous but not
 # unbounded, to keep a bad zip from filling the disk.
@@ -130,3 +134,19 @@ def install_theme_from_zip(
                 f"not get updates: {ex}"
             ) from ex
         return replace(theme, path=destination)
+
+
+def install_starter_themes(starter_root: Path, user_theme_root: Path) -> None:
+    """On the first run, install the stock themes that come with Dashb. From then on they
+    are like any other theme from the stock registry: a removed one stays removed, and
+    updating Dashb does not change them.
+    """
+    if has_records(user_theme_root):
+        return
+    present = {theme.id for theme in themes_in(user_theme_root)}
+    for path in sorted(starter_root.glob("*.zip")):
+        try:
+            if read_theme_zip(path).id not in present:
+                install_theme_from_zip(path, user_theme_root, STOCK_REGISTRY, STOCK_NAME)
+        except ThemeError as ex:
+            logger.warning(f"Could not install {path.name}: {ex}")

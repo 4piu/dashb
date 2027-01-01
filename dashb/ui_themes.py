@@ -159,19 +159,19 @@ class ThemesWindow(QDialog):
         self.in_use = {theme.id: theme for theme in discover_themes(roots)}
         self.updates = {}
         for theme in self.in_use.values():
-            source = update_source(theme, self.user_root, self.records)
+            source = update_source(theme, self.records)
             update = find_update(theme, source, self.service.registries.values())
             if update:
                 self.updates[theme.id] = update
 
         self.table.clear()
-        for root in roots:
+        for root in reversed(roots):
             for theme in themes_in(root):
                 used = self.in_use.get(theme.id)
                 if theme.problem:
                     status = "Can't be opened"
                 elif used and theme.path != used.path:
-                    status = f"Not used: replaced by {used.version} ({self._source_name(used)})"
+                    status = f'Not used: same id as "{used.name}" {used.version}'
                 elif theme.id in self.updates:
                     status = f"Update available: {self.updates[theme.id][1].version}"
                 else:
@@ -219,19 +219,21 @@ class ThemesWindow(QDialog):
         if theme.preview:
             self.details.set_preview(QPixmap(str(theme.path / theme.preview)))
 
-    def _listing_status(self, listing: Listing) -> tuple[str, str]:
-        """What to say about a registry's theme, and what its button does, if anything."""
+    def _listing_status(self, listing: Listing) -> tuple[str, str, bool]:
+        """What to say about a registry's theme, its button's text, and whether that works."""
         release = listing.best
         used = self.in_use.get(listing.id)
         if not release:
-            return "Needs another version of Dashb", ""
+            return "Needs another version of Dashb", "Install", False
+        if used and not self._is_installed(used):
+            return "Same id as a built-in theme", "Install", False
         if not used or used.problem:
-            return "", "Install"
-        if update_source(used, self.user_root, self.records) != listing.registry:
-            return f"You have {used.version} ({self._source_name(used)})", "Replace..."
+            return "", "Install", True
+        if update_source(used, self.records) != listing.registry:
+            return f"You have {used.version} ({self._source_name(used)})", "Replace...", True
         if version_key(release.version) > version_key(used.version):
-            return f"You have {used.version}", "Update"
-        return "Installed" if self._is_installed(used) else "Built-in", ""
+            return f"You have {used.version}", "Update", True
+        return "Installed", "Installed", False
 
     def _announce_updates(self) -> None:
         found = {(id, release.version) for id, (_, release) in self.updates.items()}
@@ -291,6 +293,8 @@ class ThemesWindow(QDialog):
         incoming = read_theme_zip(path)
         if listing and release:
             check_package(incoming, listing, release)
+        if any(theme.id == incoming.id for theme in themes_in(self.builtin_root)):
+            raise ThemeError(f'"{incoming.id}" is built into Dashb and can\'t be replaced')
         question = self._install_question(incoming, listing)
         if question and not self._confirm("Install Theme", question):
             return
@@ -323,11 +327,9 @@ class ThemesWindow(QDialog):
             same_source = (
                 listing
                 and not old.problem
-                and update_source(old, self.user_root, self.records) == listing.registry
+                and update_source(old, self.records) == listing.registry
             )
-            # Trying out a zip over a built-in theme is undone by removing the copy.
-            harmless = not listing and not self._is_installed(old)
-            if not same_source and not harmless:
+            if not same_source:
                 version = f" {old.version}" if old.version else ""
                 new_source = listing.registry_name if listing else "this zip file"
                 parts.append(

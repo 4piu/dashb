@@ -1,5 +1,6 @@
 import json
 import re
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -12,7 +13,13 @@ from dashb.probe import PROBE_MODULES, lhm
 lhm._client, lhm._client_checked = None, True
 from dashb import server  # noqa: E402
 from dashb.theme import ThemeError, discover_themes, load_theme, parse_manifest  # noqa: E402
-from dashb.theme_install import install_theme_from_zip, read_theme_zip  # noqa: E402
+from dashb.registry import STOCK_REGISTRY  # noqa: E402
+from dashb.theme_install import (  # noqa: E402
+    install_starter_themes,
+    install_theme_from_zip,
+    read_theme_zip,
+)
+from dashb.theme_records import read_records, write_record  # noqa: E402
 
 THEME_SOURCES = Path(__file__).resolve().parent.parent / "web-app" / "theme"
 MANIFEST_CASES = THEME_SOURCES.parent.parent / "theme-sdk" / "test" / "manifest-cases.json"
@@ -90,18 +97,19 @@ class DiscoveryTests(TempDirTest):
     def find(self):
         return {theme.id: theme for theme in discover_themes([self.tmp / "a", self.tmp / "b"])}
 
-    def test_installed_copy_wins_unless_it_cannot_be_opened(self):
-        self.write_theme("a/demo", manifest(version="2.0.0"))
-        self.write_theme("b/demo-main", manifest(version="1.0.0"))
+    def test_built_in_theme_cannot_be_replaced(self):
+        self.write_theme("a/demo", manifest(version="1.0.0"))
+        self.write_theme("b/demo", manifest(version="2.0.0"))
         self.assertEqual(self.find()["demo"].version, "1.0.0")
-        (self.tmp / "b/demo-main/theme.json").write_text(manifest(apiVersion=99))
-        self.assertEqual(self.find()["demo"].version, "2.0.0")
 
     def test_folder_named_after_the_id_wins(self):
         # Otherwise installing over a hand-copied folder would seem to do nothing.
         self.write_theme("a/demo", manifest(version="2.0.0"))
         self.write_theme("a/demo-main", manifest(version="1.0.0"))
         self.assertEqual(self.find()["demo"].version, "2.0.0")
+        # Unless it can't be opened.
+        (self.tmp / "a/demo/theme.json").write_text(manifest(apiVersion=99))
+        self.assertEqual(self.find()["demo"].version, "1.0.0")
 
     def test_broken_themes_are_listed_with_the_reason(self):
         self.write_theme("a/future", manifest(apiVersion=99, id="future", name="Future"))
@@ -170,6 +178,39 @@ class InstallTests(TempDirTest):
         with self.assertRaisesRegex(ThemeError, "newer version"):
             install_theme_from_zip(self.write_zip(manifest(apiVersion=2)), self.root)
         self.assertFalse(self.root.exists())
+
+
+class StarterThemeTests(TempDirTest):
+    def setUp(self):
+        super().setUp()
+        self.starters, self.root = self.tmp / "starters", self.tmp / "user" / "themes"
+        self.starters.mkdir()
+        for id in ("demo", "other"):
+            self.write_zip(manifest(id=id)).rename(self.starters / f"{id}.zip")
+
+    def start(self) -> dict[str, str]:
+        install_starter_themes(self.starters, self.root)
+        return {theme.id: theme.version for theme in discover_themes([self.root])}
+
+    def test_first_run_installs_them_like_any_other_theme(self):
+        self.assertEqual(self.start(), {"demo": "1.0.0", "other": "1.0.0"})
+        records = read_records(self.root)
+        self.assertEqual({r.registry for r in records.values()}, {STOCK_REGISTRY})
+
+    def test_later_runs_change_nothing(self):
+        self.start()
+        self.write_zip(manifest(version="2.0.0")).replace(self.starters / "demo.zip")
+        for id in ("other", "demo"):
+            shutil.rmtree(self.root / id)
+            write_record(self.root, id, None)
+            self.assertNotIn(id, self.start())
+        self.assertEqual(self.start(), {})
+
+    def test_keeps_themes_already_there_and_skips_bad_zips(self):
+        self.write_theme("user/themes/demo-main", manifest(version="0.5.0"))
+        (self.starters / "bad.zip").write_text("nope")
+        with self.assertLogs("dashb.theme_install", "WARNING"):
+            self.assertEqual(self.start(), {"demo": "0.5.0", "other": "1.0.0"})
 
 
 class ServerTests(TempDirTest, unittest.IsolatedAsyncioTestCase):
