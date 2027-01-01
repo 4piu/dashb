@@ -39,6 +39,17 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+          # This version's section of the changelog. Windows checkouts have CRLF.
+          awk -v heading="## $VERSION" '
+            { sub(/\r$/, "") }
+            /^## / { found = ($0 == heading); next }
+            found
+          ' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error::CHANGELOG.md has no section for $VERSION"
+            exit 1
+          fi
+
       - name: Install Python dependencies
         run: uv sync
 
@@ -74,4 +85,6 @@ jobs:
           tag_name: v${{ steps.version.outputs.version }}
           name: Dashb v${{ steps.version.outputs.version }}
           files: out/Dashb-v${{ steps.version.outputs.version }}-win64.exe
+          # Followed by GitHub's own link to all changes.
+          body_path: release-notes.md
           generate_release_notes: true

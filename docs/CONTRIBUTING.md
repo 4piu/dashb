@@ -152,8 +152,12 @@ To release:
    [web-app/stock-themes.json](../web-app/README.md). Existing ones update from the registry.
 2. Set the new version in both `pyproject.toml` and `dashb/__init__.py` (a test
    checks that they match), then run `uv lock`.
-3. Push to `main`.
-4. Run the **Build and release (Windows)** workflow
+3. Describe the version in [CHANGELOG.md](../CHANGELOG.md), which becomes the top of the
+   release page. Write for people who use Dashb: what they can now do, what got better, and
+   what to know before updating. Leave out internal changes, and keep each bullet on one
+   line, because release pages show every line break.
+4. Push to `main`.
+5. Run the **Build and release (Windows)** workflow
    ([release.yml](../.github/workflows/release.yml)) manually. It builds the exe and
    publishes a GitHub Release.
 
